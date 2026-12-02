@@ -16,7 +16,7 @@ const H = 150;
 const PAD = { left: 30, right: 8, top: 8, bottom: 30 };
 
 /**
- * The type colours are the site's own (map, legend, bars), and snow blue and sleet purple are close
+ * The type colours are the site's own (map, legend, bars), and snow blue and ice-pellet purple are close
  * (measured: colour difference 8.7, 2.4 for red-green colour blindness). So each series also has its own
  * marker shape, and the uncertainty line is dashed.
  */

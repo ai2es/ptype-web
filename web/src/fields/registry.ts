@@ -32,7 +32,14 @@ export type FieldStyle =
       labels?: boolean;
       labelFormat?: (level: number) => string;
     }
-  | { type: 'fill' | 'raster'; cmap: ColorMap; opacity: number; colorbar?: { label: string; ticks?: number[] } }
+  | {
+      type: 'fill' | 'raster';
+      cmap: ColorMap;
+      opacity: number;
+      /** Take the opacity from the precipitation-type slider in the layer menu instead of `opacity`. */
+      ptypeOpacity?: boolean;
+      colorbar?: { label: string; ticks?: number[] };
+    }
   | { type: 'barbs'; color: string; thinFac: number };
 
 /**
@@ -193,6 +200,24 @@ export const FIELDS: FieldDef[] = [
     },
   },
   {
+    id: 'hrrr_ptype',
+    label: 'HRRR precipitation type',
+    group: 'HRRR precipitation',
+    note: "the HRRR's own categorical type, for comparison",
+    swatch: PTYPE_STYLES[3].ramp[8],
+    load: async (fetch) => {
+      const [rain, snow, icep, frzr] = await Promise.all(
+        [':CRAIN:surface:', ':CSNOW:surface:', ':CICEP:surface:', ':CFRZR:surface:'].map(fetch),
+      );
+      const values = new Float32Array(rain.data.length);
+      for (let k = 0; k < values.length; k++) {
+        values[k] = frzr.data[k] > 0.5 ? 4 : icep.data[k] > 0.5 ? 3 : snow.data[k] > 0.5 ? 2 : rain.data[k] > 0.5 ? 1 : 0;
+      }
+      return { kind: 'scalar', grid: rain.grid, values };
+    },
+    style: { type: 'raster', cmap: hrrrPtypeCmap, opacity: 0.85, ptypeOpacity: true },
+  },
+  {
     id: 'refc',
     label: 'Composite reflectivity',
     group: 'HRRR precipitation',
@@ -228,24 +253,6 @@ export const FIELDS: FieldDef[] = [
       return { kind: 'scalar', grid: total.grid, values: hourlySnowfallInches(total.data, previous?.data ?? null) };
     },
     style: { type: 'raster', cmap: snowfallRateCmap, opacity: 0.8, colorbar: { label: 'Snowfall in the past hour (in)', ticks: [0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3] } },
-  },
-  {
-    id: 'hrrr_ptype',
-    label: 'HRRR precipitation type',
-    group: 'HRRR precipitation',
-    note: "the HRRR's own categorical type, for comparison",
-    swatch: PTYPE_STYLES[3].ramp[8],
-    load: async (fetch) => {
-      const [rain, snow, icep, frzr] = await Promise.all(
-        [':CRAIN:surface:', ':CSNOW:surface:', ':CICEP:surface:', ':CFRZR:surface:'].map(fetch),
-      );
-      const values = new Float32Array(rain.data.length);
-      for (let k = 0; k < values.length; k++) {
-        values[k] = frzr.data[k] > 0.5 ? 4 : icep.data[k] > 0.5 ? 3 : snow.data[k] > 0.5 ? 2 : rain.data[k] > 0.5 ? 1 : 0;
-      }
-      return { kind: 'scalar', grid: rain.grid, values };
-    },
-    style: { type: 'raster', cmap: hrrrPtypeCmap, opacity: 0.75 },
   },
 ];
 

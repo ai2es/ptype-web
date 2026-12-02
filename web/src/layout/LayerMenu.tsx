@@ -1,4 +1,3 @@
-import { BOURGOUIN_URL } from './AboutDialog';
 import { useState } from 'react';
 import { FIELDS } from '../fields/registry';
 import type { PlaceId } from '../map/schools';
@@ -34,7 +33,8 @@ export function LayerMenu() {
   // Start collapsed on phones so the menu does not cover the map.
   const [open, setOpen] = useState(() => window.innerWidth > 900);
   const s = useApp();
-  const groups = [...new Set(FIELDS.map((f) => f.group))];
+  // Precipitation first: it sits next to the two precipitation-type sections above it.
+  const groups = [...new Set(FIELDS.map((f) => f.group))].sort((a, b) => Number(b === 'HRRR precipitation') - Number(a === 'HRRR precipitation'));
 
   if (!open) {
     return (
@@ -68,12 +68,12 @@ export function LayerMenu() {
             <span className="status status-unavailable">HRRR reflectivity unavailable; showing everywhere</span>
           )}
         </label>
-        <label className="range">
-          <span>Opacity</span>
+        <label className="range range-stacked" title="Applies to the network's, the Bourgouin and the HRRR precipitation-type layers">
+          <span>Opacity (all p-type layers)</span>
           <input
             type="range" min={0.3} max={1} step={0.05} value={s.ptypeOpacity}
             onChange={(e) => s.set({ ptypeOpacity: Number(e.target.value) })}
-            aria-label="Precipitation type opacity"
+            aria-label="Opacity of the precipitation-type layers"
           />
         </label>
       </section>
@@ -85,15 +85,11 @@ export function LayerMenu() {
           <span>Most likely precipitation type</span>
           <Status status={s.layerStatus.bourgouin} />
         </label>
-        <p className="layer-note">
-          Layer-energy diagnosis (<a href={BOURGOUIN_URL} target="_blank" rel="noreferrer">Birk et al. 2021</a>) from the same HRRR profiles, for comparison. Shown in place of the
-          network&apos;s; the mask and opacity above apply to both.
-        </p>
       </section>
 
       {groups.map((group) => (
         <section key={group}>
-          <h3>HRRR · {group}</h3>
+          <h3>HRRR · {group.replace(/^HRRR /, '')}</h3>
           {FIELDS.filter((f) => f.group === group).map((f) => (
             <label className="check" key={f.id} title={f.note}>
               <input type="checkbox" checked={s.activeFields.includes(f.id)} onChange={() => s.toggleField(f.id)} />

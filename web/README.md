@@ -63,7 +63,7 @@ as the probability bars, so the two agree. Clicking the chart shows that hour or
 connection while the map was preloading: 24 runs of a trend loop took 169 small requests and 4.8 s, the 49
 hours of a 48-hour run 152 requests and 12 s, the 19 hours of an 18-hour run 62 requests and 4.8 s; the
 frames nearest the one on screen are read first.
-Snow blue and sleet purple are hard to tell apart as thin lines (the site's type colours are shared with the
+Snow blue and ice-pellet purple are hard to tell apart as thin lines (the site's type colours are shared with the
 map), so each series also has its own marker shape and the values are available as a table.
 
 ## Realtime runs

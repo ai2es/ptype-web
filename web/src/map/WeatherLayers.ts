@@ -149,6 +149,15 @@ class KeyedLayer {
     if (comp && this.gl) disposeGl(comp, this.gl);
   }
 
+  /** Change the opacity of every hour held here; the components read it each time they draw. */
+  setOpacity(opacity: number) {
+    for (const comp of this.comps.values()) {
+      const opts = (comp as unknown as { opts?: { opacity?: number } }).opts;
+      if (opts) opts.opacity = opacity;
+    }
+    this.map?.triggerRepaint();
+  }
+
   /** Forget every key (the layer is being removed). */
   dropAll() {
     for (const key of [...this.comps.keys()]) this.drop(key);
@@ -160,6 +169,8 @@ interface Prebuilt {
   /** Keys in the order they were built or last shown, oldest first. */
   keys: Set<string>;
   pending: Map<string, Promise<void>>;
+  /** Drawn with the precipitation-type slider's opacity (see `setPtypeOpacity`). */
+  ptypeOpacity: boolean;
 }
 
 /** Uncertainty is smoothed over about this distance (box blur radius), whatever the pyramid level. */
@@ -211,6 +222,7 @@ export class WeatherLayers {
   private readonly slots = new Map<string, Slot>();
   private readonly grids = new Map<string, AnyGrid>();
   private readonly prebuilt = new Map<string, Prebuilt>();
+  private ptypeOpacity = 0.85;
   private keep: KeepFrame[] | null = null;
   /** The barb glyph texture and shader program, made by the first barb layer and used by all the others. */
   private barbShared: { texture: unknown; shader_manager: unknown } | null = null;
@@ -321,7 +333,7 @@ export class WeatherLayers {
       if (st.type === 'barbs') layers.push(...BARB_TIERS.map((t) => new KeyedLayer(`${def.id}-barbs-${t.name}`, t.minZoom, t.maxZoom)));
       // A second set of layers holds the in-between lines, which only draw once the map is zoomed in.
       if (st.type === 'contour' && st.coarseInterval) layers.push(...names.map((n) => new KeyedLayer(`${def.id}-fine-${n}`, st.fineMinZoom ?? 0)));
-      p = { layers, keys: new Set(), pending: new Map() };
+      p = { layers, keys: new Set(), pending: new Map(), ptypeOpacity: (st.type === 'fill' || st.type === 'raster') && !!st.ptypeOpacity };
       for (const layer of p.layers) this.map.addLayer(layer as never, st.type === 'fill' || st.type === 'raster' ? ANCHOR_FILLS : ANCHOR_LINES);
       this.prebuilt.set(def.id, p);
     }
@@ -386,7 +398,7 @@ export class WeatherLayers {
       if (data.kind !== 'scalar') throw new Error(`${def.id}: expected a scalar field`);
       // A filled field is one texture, 16-bit (see float16.ts): half the size of the decoded values it replaces.
       const Fill = style.type === 'raster' ? Raster : ContourFill;
-      const fill = new Fill(new RawScalarField(grid, toFloat16(data.values)), { cmap: style.cmap, opacity: style.opacity });
+      const fill = new Fill(new RawScalarField(grid, toFloat16(data.values)), { cmap: style.cmap, opacity: entry.ptypeOpacity ? this.ptypeOpacity : style.opacity });
       const internals = fill as unknown as { fill_texture: unknown; field: unknown };
       await entry.layers[0].add(key, fill as Comp);
       await until(() => internals.fill_texture !== null);
@@ -423,6 +435,18 @@ export class WeatherLayers {
     this.keep = keep;
     for (const entry of this.prebuilt.values()) {
       for (const key of [...entry.keys]) if (!this.keeps(key)) this.dropPrebuilt(entry, key);
+    }
+  }
+
+  /**
+   * The opacity the layer menu's slider asks for, for field layers that follow it (the HRRR's own
+   * precipitation type). Applies to the hours already built and to those built later. The network's and
+   * the Bourgouin layers get the same value through `setPtype`.
+   */
+  setPtypeOpacity(opacity: number): void {
+    this.ptypeOpacity = opacity;
+    for (const entry of this.prebuilt.values()) {
+      if (entry.ptypeOpacity) for (const layer of entry.layers) layer.setOpacity(opacity);
     }
   }
 
