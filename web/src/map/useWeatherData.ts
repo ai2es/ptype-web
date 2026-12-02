@@ -47,6 +47,11 @@ export function useWeatherData(layers: WeatherLayers | null, view: { zoom: numbe
   const playing = useApp((s) => s.playing);
   const setLayerStatus = useApp((s) => s.setLayerStatus);
 
+  // The HRRR's own precipitation type follows the same opacity slider as the network's and Bourgouin's.
+  useEffect(() => {
+    layers?.setPtypeOpacity(ptypeOpacity);
+  }, [layers, ptypeOpacity]);
+
   // One loop at a time --------------------------------------------------------
   // Selecting another run (or, in trend mode, another valid time) lets go of everything loaded for the
   // previous one, so it can be garbage collected (and its graphics buffers deleted) straight away. Without

@@ -8,7 +8,7 @@ import { Lambert, type GridDef } from '../geo/lambert';
 /**
  * The map shows the most likely type at each point, shaded by its probability.
  * That is encoded as `classIndex + probability`, so one colour map covers all
- * four types: [0,1) rain, [1,2) snow, [2,3) sleet, [3,4) freezing rain.
+ * four types: [0,1) rain, [1,2) snow, [2,3) ice pellets, [3,4) freezing rain.
  */
 export const PTYPE_CMAP = (() => {
   const levels: number[] = [];

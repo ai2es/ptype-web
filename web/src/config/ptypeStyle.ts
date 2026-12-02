@@ -26,7 +26,7 @@ export const PTYPE_STYLES: PtypeStyle[] = [
   },
   {
     id: 'icep',
-    label: 'Sleet',
+    label: 'Ice pellets',
     color: 'rgb(79,59,133)',
     ramp: ['#f7f6fa', '#ebe9f3', '#dadaeb', '#c2c3df', '#aaa8d0', '#928fc3', '#7b74b5', '#6950a3', '#582f93', '#470f84'],
   },
