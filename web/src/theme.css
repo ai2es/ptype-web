@@ -34,6 +34,11 @@ button, select, input { font: inherit; color: inherit; }
 .header .logo { height: 30px; width: auto; background: #fff; border-radius: 4px; padding: 3px 6px; }
 .header .logo-ncar { height: 40px; padding: 4px 8px; }
 .header h1 { font-size: 18px; font-weight: 600; letter-spacing: 0.01em; }
+/* The title takes the room between the logos, so its width says whether the full title fits (Header.tsx). */
+.header .title { flex: 1; min-width: 0; overflow: hidden; }
+.header h1 { position: relative; }
+.title-ruler { position: absolute; left: 0; top: 0; visibility: hidden; white-space: nowrap; pointer-events: none; }
+.title-ruler .about-button { display: inline-block; }
 .header .title p { font-size: 12px; color: #c9d6e6; }
 .header .title a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .header .title a:hover { color: #fff; }
