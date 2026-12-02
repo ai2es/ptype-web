@@ -140,6 +140,16 @@ contours to the plain basemap (`src/map/terrain.ts`).
 - **Contours** are in feet, spaced from 5,000 ft at the continental view to 200 ft at zoom 9 and above
   (`CONTOUR_THRESHOLDS`); every fifth or so is heavier and, from zoom 6, labelled.
 
+#### If the terrain turns a flat brown
+
+Seen twice (Chrome on 2026-11-30, Safari on 2026-12-02): the whole map goes one brown with the contours still
+drawn, and stays so until the page is reloaded. That is what MapLibre draws when a tile's prepared shading
+texture is empty. The cause is not known; it has only been reproduced by hand. Before reloading, open the
+browser console, run `__terrainReport()` and keep the text it prints (`src/debug/terrainReport.ts`). It says
+how many tiles have an empty shading texture and whether the shading's vertex layout still points at
+MapLibre's own buffers, which is what tells the possible causes apart. Checked on a healthy map (0 of 9 tiles
+empty, layout intact) and on one broken by hand (9 of 9 empty, layout pointing at another buffer).
+
 ### Schools and school districts
 
 The layer menu's **Schools** section (or `?places=districts,public,private` in the address) draws unified

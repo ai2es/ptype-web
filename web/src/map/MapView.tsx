@@ -2,6 +2,7 @@ import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState } from 'react';
 import { siteUrl } from '../config/dataSources';
+import { installTerrainReport } from '../debug/terrainReport';
 import { PTYPE_STYLES } from '../config/ptypeStyle';
 import { useApp, type BoundaryId } from '../state/store';
 import { sampleHover, type HoverValue } from './hoverData';
@@ -53,6 +54,8 @@ export function MapView() {
     mapRef.current = map;
     if (import.meta.env.DEV) (window as unknown as { __map?: maplibregl.Map }).__map = map;
     map.on('error', (e) => console.error('map error:', e.error?.message ?? e));
+    // `__terrainReport()` in the console, for the flat-brown terrain that has no known cause yet.
+    installTerrainReport(map);
     map.touchZoomRotate.disableRotation();
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-right');
