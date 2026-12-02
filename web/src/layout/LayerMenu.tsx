@@ -69,7 +69,7 @@ export function LayerMenu() {
           )}
         </label>
         <label className="range range-stacked" title="Applies to the network's, the Bourgouin and the HRRR precipitation-type layers">
-          <span>Opacity (all precipitation-type layers)</span>
+          <span>Opacity (all p-type layers)</span>
           <input
             type="range" min={0.3} max={1} step={0.05} value={s.ptypeOpacity}
             onChange={(e) => s.set({ ptypeOpacity: Number(e.target.value) })}
