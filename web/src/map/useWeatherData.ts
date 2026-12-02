@@ -77,8 +77,10 @@ export function useWeatherData(layers: WeatherLayers | null, view: { zoom: numbe
   const fieldGen = useRef(0);
   const drawn = useRef(new Set<string>());
   useEffect(() => {
-    if (!layers || !init) return;
+    // Counted before the early return: when the layers go away (a lost graphics context), loads still in
+    // flight must see that they are stale and leave the menu's statuses alone.
     const gen = ++fieldGen.current;
+    if (!layers || !init) return;
     for (const id of [...drawn.current]) {
       if (!activeFields.includes(id)) {
         layers.remove(`field-${id}`);
@@ -142,8 +144,8 @@ export function useWeatherData(layers: WeatherLayers | null, view: { zoom: numbe
   const zoomBucket = Math.round(view.zoom * 2) / 2;
   const latBucket = Math.round(view.lat / 5) * 5;
   useEffect(() => {
-    if (!layers || !init) return;
     const gen = ++ptypeGen.current;
+    if (!layers || !init) return;
     const stale = () => gen !== ptypeGen.current;
     const clear = (status: 'unavailable' | 'error' | null) => {
       layers.remove('ptype');

@@ -60,7 +60,29 @@ export function MapView() {
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-right');
     // Custom layers can be added as soon as the style is in place; no need to wait for tiles.
-    map.once('style.load', () => setLayers(new WeatherLayers(map)));
+    let current: WeatherLayers | null = null;
+    const startLayers = () => {
+      current = new WeatherLayers(map);
+      setLayers(current);
+    };
+    map.once('style.load', startLayers);
+    // A browser can take the page's graphics context away (after sleep, or when graphics memory is short) and
+    // give it back later. MapLibre then rebuilds its own style but not custom layers, which is what every
+    // weather layer is: they vanished while the layer menu still said "loaded" (reproduced with
+    // WEBGL_lose_context). So let go of the old set when the context goes, and start a new one when the
+    // rebuilt style is in place; a new `layers` makes every effect that draws on the map run again.
+    let waitingForStyle = false;
+    map.on('webglcontextlost', () => {
+      current?.retire();
+      current = null;
+      setLayers(null);
+      if (waitingForStyle) return;
+      waitingForStyle = true;
+      map.once('style.load', () => {
+        waitingForStyle = false;
+        startLayers();
+      });
+    });
     map.on('moveend', () => setView({ zoom: map.getZoom(), lat: map.getCenter().lat }));
     map.on('click', (e) => {
       // A click on a school opens the sounding at the school, not a few pixels beside it.

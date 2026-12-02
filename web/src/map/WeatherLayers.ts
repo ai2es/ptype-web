@@ -224,6 +224,7 @@ export class WeatherLayers {
   private readonly prebuilt = new Map<string, Prebuilt>();
   private ptypeOpacity = 0.85;
   private keep: KeepFrame[] | null = null;
+  private retired = false;
   /** The barb glyph texture and shader program, made by the first barb layer and used by all the others. */
   private barbShared: { texture: unknown; shader_manager: unknown } | null = null;
 
@@ -324,6 +325,7 @@ export class WeatherLayers {
    * the decoded GRIB data go. Concurrent calls for the same key share one build.
    */
   prebuildField(def: FieldDef, key: string, data: FieldData): Promise<void> {
+    if (this.retired) return Promise.reject(new Error('The graphics context was lost'));
     let p = this.prebuilt.get(def.id);
     if (!p) {
       const st = def.style;
@@ -461,7 +463,21 @@ export class WeatherLayers {
     return true;
   }
 
+  /**
+   * The graphics context was lost: everything built here is gone with it, and MapLibre has thrown away the
+   * style the layers were in. Loads still in flight may call back afterwards; they must find nothing to
+   * remove (asking the map for a layer while it has no style throws) and nothing to build on.
+   */
+  retire(): void {
+    this.retired = true;
+    this.slots.clear();
+    this.prebuilt.clear();
+    this.grids.clear();
+    this.barbShared = null;
+  }
+
   remove(id: string): void {
+    if (this.retired) return;
     const pre = this.prebuilt.get(id);
     if (pre) {
       for (const layer of pre.layers) {
@@ -488,6 +504,7 @@ export class WeatherLayers {
     data: unknown,
     build: () => { components: { id: string; comp: Comp; anchor: string }[]; update(data: unknown): Promise<void> },
   ): Promise<void> {
+    if (this.retired) throw new Error('The graphics context was lost');
     const existing = this.slots.get(id);
     if (existing && existing.key === key) {
       await existing.update(data);
