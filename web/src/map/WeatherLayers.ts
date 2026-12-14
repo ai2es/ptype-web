@@ -18,7 +18,7 @@ import { Lambert, type GridDef } from '../geo/lambert';
 import { isLowMemoryDevice } from '../config/device';
 import { registerMemoryStats } from '../debug/memory';
 import { toFloat16 } from './float16';
-import { ANCHOR_FILLS, ANCHOR_LINES, LABEL_FONT, MAP_MAX_ZOOM } from './style';
+import { ANCHOR_FILLS, ANCHOR_LINES, LABEL_FONT, mapMaxZoom } from './style';
 import { BinnedRaster } from './binnedRaster';
 import { PTYPE_CMAP, dominantField } from './ptypeField';
 
@@ -653,7 +653,7 @@ export class WeatherLayers {
  * quarter left most lines unlabelled there), and fewer per window closer in, where the roads are the
  * point and the contours are smooth over the few kilometres in view.
  */
-const LABEL_DENSITY = 0.5 * 2 ** (10 - MAP_MAX_ZOOM);
+const LABEL_DENSITY = 0.5 * 2 ** (10 - mapMaxZoom());
 
 function labelOpts(format: ((level: number) => string) | undefined, color: string) {
   return {

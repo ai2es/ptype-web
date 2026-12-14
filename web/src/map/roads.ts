@@ -24,6 +24,9 @@ const SHIELD_FONT = 'Noto Sans Bold';
 const SOURCE = { source: 'basemap', 'source-layer': 'transportation' } as const;
 const NAME_SOURCE = { source: 'basemap', 'source-layer': 'transportation_name' } as const;
 
+/** For expressions built in loops, which TypeScript cannot match to the style spec's tuple types. */
+const ex = (v: unknown) => v as ExpressionSpecification;
+
 const ROUTE_NETWORKS = ['us-interstate', 'us-highway', 'us-state'];
 /** Classes a numbered route can have. */
 const ROUTE_CLASSES = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'];
@@ -37,8 +40,9 @@ const noRouteNetwork = ['!', ['in', network, ['literal', ROUTE_NETWORKS]]] as Ex
 
 interface Tier {
   id: string;
-  /** Zoom the tier starts to fade in at; it is fully drawn half a zoom level later. */
+  /** Zoom the tier starts to fade in at; it is fully drawn `fade` zoom levels later (default half a level). */
   minzoom: number;
+  fade?: number;
   filter: ExpressionSpecification;
   /** Line width in pixels at each zoom stop. */
   width: [number, number][];
@@ -82,8 +86,9 @@ const TIERS: Tier[] = [
     width: [[5, 0.8], [8, 1.8], [13, 3.6]],
   },
   {
-    // From the first zoom the tiles hold roads at all.
-    id: 'roads-interstate', minzoom: 0, casing: true,
+    // From the first zoom the tiles hold roads at all, fading in quickly so the default view (4.4) shows
+    // them nearly at full strength.
+    id: 'roads-interstate', minzoom: 4, fade: 0.3, casing: true,
     filter: ['all', networkIs('us-interstate'), classIn('motorway', 'trunk'), notRamp],
     width: [[4, 1.1], [8, 2.4], [13, 4.5]],
   },
@@ -93,43 +98,146 @@ function widthExpr(stops: [number, number][], extra = 0): ExpressionSpecificatio
   return ['interpolate', ['linear'], ['zoom'], ...stops.flatMap(([z, w]) => [z, w + extra])] as ExpressionSpecification;
 }
 
-/** Fades a tier in over half a zoom level, so a new class of road does not pop in all at once. */
-function fadeIn(minzoom: number, full = 1): ExpressionSpecification | number {
-  if (minzoom <= 0) return full;
-  return ['interpolate', ['linear'], ['zoom'], minzoom, 0, minzoom + 0.5, full] as ExpressionSpecification;
-}
-
-/** Road line layers, casings first, least important tier at the bottom. */
-export function roadLineLayers(): LayerSpecification[] {
-  const casings = TIERS.filter((t) => t.casing).map((t): LayerSpecification => ({
-    id: `${t.id}-casing`, type: 'line', ...SOURCE, minzoom: t.minzoom, filter: t.filter,
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': CASING_COLOR, 'line-width': widthExpr(t.width, 1.4), 'line-opacity': fadeIn(t.minzoom, 0.85) },
-  }));
-  const lines = TIERS.map((t): LayerSpecification => ({
-    id: t.id, type: 'line', ...SOURCE, minzoom: t.minzoom, filter: t.filter,
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': ROAD_COLOR, 'line-width': widthExpr(t.width), 'line-opacity': fadeIn(t.minzoom) },
-  }));
-  return [...casings, ...lines];
+/** Fades a tier in, so a new class of road does not pop in all at once. */
+function fadeIn(t: Tier, full = 1): ExpressionSpecification {
+  return ['interpolate', ['linear'], ['zoom'], t.minzoom, 0, t.minzoom + (t.fade ?? 0.5), full] as ExpressionSpecification;
 }
 
 /**
- * Route markers. Each network has its own sign shape (drawn by `drawMarker`), in a width for one- and
- * two-digit numbers and a wider one for three digits; the number is map text laid over the sign, so one
- * image per shape and width serves every route.
+ * Road line layers, least important tier at the bottom, each tier's white edge directly under its own
+ * line. A ramp or side road then stops at the edge of the highway it joins instead of cutting through it.
  */
-const SHIELDS = [
-  // Least important first, so interstate markers are placed first and win where markers would collide.
+export function roadLineLayers(): LayerSpecification[] {
+  return TIERS.flatMap((t): LayerSpecification[] => {
+    const line: LayerSpecification = {
+      id: t.id, type: 'line', ...SOURCE, minzoom: t.minzoom, filter: t.filter,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': ROAD_COLOR, 'line-width': widthExpr(t.width), 'line-opacity': fadeIn(t) },
+    };
+    if (!t.casing) return [line];
+    const casing: LayerSpecification = {
+      id: `${t.id}-casing`, type: 'line', ...SOURCE, minzoom: t.minzoom, filter: t.filter,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': CASING_COLOR, 'line-width': widthExpr(t.width, 1.4), 'line-opacity': fadeIn(t, 0.85) },
+    };
+    return [casing, line];
+  });
+}
+
+/**
+ * Route signs, from the tiles' route list rather than the road's own `ref`: a road carrying several routes
+ * (West Colfax is US 40 and US 287; US 6 and US 85 share a road west of Denver) lists each one as
+ * `route_1_network`/`route_1_ref`, `route_2_…` and so on, and gets a sign for each, side by side. Networks
+ * are OSM's: `US:I` for interstates, `US:US` for US routes, `US:XX` (a state's two letters) for state routes.
+ * Others (`US:I:Business:Loop`, `US:CO:E470`, `US:NHS High Priority Corridors`) get no sign, nor does a
+ * route listed without a number, which the tiles do at lower zooms.
+ *
+ * Each sign shape (drawn by `drawMarker`) comes in a width for one- and two-digit numbers and a wider one
+ * for three digits; the number is map text laid over it, so one image per shape and width serves every
+ * route. Every image is the same width (`SIGN_CANVAS`), because MapLibre spaces line labels by their
+ * width: equal widths put every route's sign at the same points along the road, so they line up.
+ */
+const SIGN_KINDS = [
   // Text offsets (in ems) put the number in the blue body of the interstate shield, below its red crown.
-  { id: 'roads-shield-state', network: 'us-state', kind: 'state', minzoom: 8, text: '#1d1d1f', offset: [0, 0] },
-  { id: 'roads-shield-us', network: 'us-highway', kind: 'us', minzoom: 7, text: '#1d1d1f', offset: [0, 0.05] },
-  { id: 'roads-shield-interstate', network: 'us-interstate', kind: 'interstate', minzoom: 6, text: '#ffffff', offset: [0, 0.25] },
+  { kind: 'interstate', minzoom: 6, text: '#ffffff', dy: 0.25 },
+  { kind: 'us', minzoom: 7, text: '#1d1d1f', dy: 0.05 },
+  { kind: 'state', minzoom: 8, text: '#1d1d1f', dy: 0 },
 ] as const;
 
-type MarkerKind = (typeof SHIELDS)[number]['kind'];
+type MarkerKind = (typeof SIGN_KINDS)[number]['kind'];
 
-/** Street and road names along the line, then the route-number badges on top. */
+/** Routes per road given a sign; more than four on one road is vanishingly rare. */
+const MAX_ROUTES = 4;
+/** Width of every sign image and distance between the centres of neighbouring signs, in CSS pixels. */
+const SIGN_CANVAS = 26;
+const SIGN_SLOT = 27;
+
+const routeNetwork = (k: number) => ['coalesce', ['get', `route_${k}_network`], ''] as ExpressionSpecification;
+const routeRef = (k: number) => ['to-string', ['coalesce', ['get', `route_${k}_ref`], '']] as ExpressionSpecification;
+const threeDigits = (k: number) => ['>=', ['length', routeRef(k)], 3] as ExpressionSpecification;
+
+/** 'interstate', 'us', 'state' or '' (no sign) for route k. */
+function routeKind(k: number): ExpressionSpecification {
+  const net = routeNetwork(k);
+  return ['case',
+    ['==', net, 'US:I'], 'interstate',
+    ['==', net, 'US:US'], 'us',
+    ['all', ['==', ['slice', net, 0, 3], 'US:'], ['==', ['length', net], 5]], 'state',
+    '',
+  ] as ExpressionSpecification;
+}
+
+/** Route k has a number of at most three characters and a kind signed at this zoom. */
+function signed(k: number, kinds: readonly MarkerKind[]): ExpressionSpecification {
+  const ref = routeRef(k);
+  return ['all', ['!=', ref, ''], ['<=', ['length', ref], 3], ['in', routeKind(k), ['literal', [...kinds]]]] as ExpressionSpecification;
+}
+
+const kindsFrom = (zoom: number) => SIGN_KINDS.filter((s) => s.minzoom <= zoom).map((s) => s.kind);
+/** Whole zooms at which another kind of sign starts. */
+const SIGN_ZOOMS = [...new Set(SIGN_KINDS.map((s) => s.minzoom))].sort((x, y) => x - y);
+
+/**
+ * Where route k's sign goes among the signs on its road, as a slot from -(n-1) to n-1 in steps of 2 for n
+ * signs, so a group is centred on the road. Only routes signed at `zoom` count.
+ */
+function slot(k: number, zoom: number): ExpressionSpecification {
+  const kinds = kindsFrom(zoom);
+  const one = (j: number) => ['case', signed(j, kinds), 1, 0];
+  const before = ['+', 0, 0, ...Array.from({ length: k - 1 }, (_, j) => one(j + 1))];
+  const count = ['+', 0, 0, ...Array.from({ length: MAX_ROUTES }, (_, j) => one(j + 1))];
+  return ex(['-', ['*', 2, before], ['-', count, 1]]);
+}
+
+/** `[x, y]` per slot, picked by a `match` (offsets cannot be computed into an array). */
+function bySlot(k: number, zoom: number, at: (slot: number) => [number, number]): ExpressionSpecification {
+  const cases: unknown[] = [];
+  for (let s = -(MAX_ROUTES - 1); s <= MAX_ROUTES - 1; s++) cases.push(s, ['literal', at(s)]);
+  return ['match', slot(k, zoom), ...cases, ['literal', [0, 0]]] as ExpressionSpecification;
+}
+
+/** A zoom-stepped value: `build(z)` from each zoom a new kind of sign starts. */
+function byZoom(build: (zoom: number) => ExpressionSpecification): ExpressionSpecification {
+  const [first, ...rest] = SIGN_ZOOMS;
+  return ['step', ['zoom'], build(first), ...rest.flatMap((z) => [z, build(z)])] as ExpressionSpecification;
+}
+
+function signLayer(k: number): LayerSpecification {
+  const kind = routeKind(k);
+  const size = (big: boolean) => (big ? 9 : 10);
+  // The sign moves by half a slot per step; the number moves with it, in ems of its own size.
+  const textOffset = (zoom: number) => ['match', kind,
+    ...SIGN_KINDS.flatMap((s) => [s.kind, ['case', threeDigits(k),
+      bySlot(k, zoom, (n) => [(n * SIGN_SLOT) / 2 / size(true), s.dy]),
+      bySlot(k, zoom, (n) => [(n * SIGN_SLOT) / 2 / size(false), s.dy]),
+    ]]),
+    ['literal', [0, 0]],
+  ] as ExpressionSpecification;
+  // Interstates from zoom 6, US routes from 7, state routes from 8 (zoom in a filter is read at whole zooms).
+  const allowed = ['any', ...SIGN_KINDS.map((s) => ['all', ['==', kind, s.kind], ['>=', ['zoom'], s.minzoom]])];
+  return {
+    id: `roads-shield-${k}`, type: 'symbol', ...NAME_SOURCE, minzoom: SIGN_ZOOMS[0],
+    filter: ex(['all', signed(k, SIGN_KINDS.map((s) => s.kind)), allowed]),
+    layout: {
+      'symbol-placement': 'line',
+      'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 6, 250, 13, 450],
+      'text-field': routeRef(k),
+      'text-font': [SHIELD_FONT],
+      'text-size': ['case', threeDigits(k), size(true), size(false)],
+      'text-offset': byZoom(textOffset),
+      'text-rotation-alignment': 'viewport',
+      'icon-rotation-alignment': 'viewport',
+      'icon-image': ['concat', 'shield-', kind, '-', ['case', threeDigits(k), '3', '2']],
+      // No padding around a sign: with MapLibre's default 2 pixels, neighbouring signs of one road
+      // (SIGN_SLOT apart) overlapped and every sign after the first was dropped.
+      'icon-padding': 0,
+      'icon-offset': byZoom((zoom) => bySlot(k, zoom, (n) => [(n * SIGN_SLOT) / 2, 0])),
+    },
+    paint: { 'text-color': ex(['match', kind, ...SIGN_KINDS.flatMap((s) => [s.kind, s.text]), '#1d1d1f']) },
+  };
+}
+
+/** Street and road names along the line, then the route signs on top. */
 export function roadLabelLayers(): LayerSpecification[] {
   const names = (id: string, minzoom: number, filter: ExpressionSpecification): LayerSpecification => ({
     id, type: 'symbol', ...NAME_SOURCE, minzoom, filter,
@@ -137,33 +245,20 @@ export function roadLabelLayers(): LayerSpecification[] {
       'symbol-placement': 'line',
       'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']],
       'text-font': [ROAD_FONT],
-      'text-size': ['interpolate', ['linear'], ['zoom'], 11, 10, 13, 11.5],
+      'text-size': ['interpolate', ['linear'], ['zoom'], 10, 10, 13, 11.5],
       'text-max-angle': 30,
       'symbol-spacing': 300,
     },
     paint: { 'text-color': NAME_COLOR, 'text-halo-color': 'rgba(255,255,255,0.95)', 'text-halo-width': 1.4 },
   });
-  const shields = SHIELDS.map((s): LayerSpecification => ({
-    id: s.id, type: 'symbol', ...NAME_SOURCE, minzoom: s.minzoom,
-    // Only plain route numbers: express lanes ("I 70 EXPR") and lettered toll roads carry other networks.
-    filter: ['all', networkIs(s.network), ['has', 'ref'], ['<=', ['coalesce', ['get', 'ref_length'], 9], 3]],
-    layout: {
-      'symbol-placement': 'line',
-      'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 6, 250, 13, 450],
-      'text-field': ['get', 'ref'],
-      'text-font': [SHIELD_FONT],
-      'text-size': ['case', ['>=', ['get', 'ref_length'], 3], 9, 10],
-      'text-offset': [...s.offset],
-      'text-rotation-alignment': 'viewport',
-      'icon-rotation-alignment': 'viewport',
-      'icon-image': ['concat', 'shield-', s.kind, '-', ['case', ['>=', ['get', 'ref_length'], 3], '3', '2']],
-    },
-    paint: { 'text-color': s.text },
-  }));
   return [
     names('roads-names-streets', 12, classIn('tertiary')),
     names('roads-names', 11, classIn('primary', 'secondary')),
-    ...shields,
+    // Freeways and expressways with no route sign (E-470, airport freeways) are named instead. Only the
+    // name: unnamed motorway pieces carry exit numbers in `ref`.
+    names('roads-names-freeways', 10, ['all', classIn('motorway', 'trunk'), noRouteNetwork, ['has', 'name']] as ExpressionSpecification),
+    // Route 1 on top, so it is placed first and keeps its place where signs would collide.
+    ...Array.from({ length: MAX_ROUTES }, (_, j) => signLayer(MAX_ROUTES - j)),
   ];
 }
 
@@ -174,7 +269,7 @@ export const ROAD_LAYER_IDS: string[] = [...roadLineLayers(), ...roadLabelLayers
 const MARKER_SIZE: Record<MarkerKind, Record<'2' | '3', [number, number]>> = {
   interstate: { '2': [20, 20], '3': [25, 20] },
   us: { '2': [20, 20], '3': [25, 20] },
-  state: { '2': [22, 17], '3': [28, 17] },
+  state: { '2': [22, 17], '3': [26, 17] },
 };
 
 /** An SVG path, the transform its template applies to it, and the template's size. */
@@ -275,11 +370,13 @@ function drawMarker(kind: MarkerKind, digits: '2' | '3', ratio: number): ImageDa
   const [cw, ch] = MARKER_SIZE[kind][digits];
   const w = cw * ratio;
   const h = ch * ratio;
+  // Every image is SIGN_CANVAS wide, the sign centred in it (see SIGN_KINDS).
   const canvas = document.createElement('canvas');
-  canvas.width = w;
+  canvas.width = SIGN_CANVAS * ratio;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
+  ctx.translate((canvas.width - w) / 2, 0);
   if (kind === 'state') {
     // The generic state route marker: a white oval with a black edge (each state's own sign differs).
     const line = 1.2 * ratio;
@@ -290,7 +387,7 @@ function drawMarker(kind: MarkerKind, digits: '2' | '3', ratio: number): ImageDa
     ctx.lineWidth = line;
     ctx.strokeStyle = '#1d1d1f';
     ctx.stroke();
-    return ctx.getImageData(0, 0, w, h);
+    return ctx.getImageData(0, 0, canvas.width, canvas.height);
   }
   const sign = SIGNS[kind][digits];
   // Leave room for the dark rim drawn outside the interstate outline.
@@ -303,20 +400,21 @@ function drawMarker(kind: MarkerKind, digits: '2' | '3', ratio: number): ImageDa
   // hairline outline); the US shield's black square already gives it one.
   paintPath(ctx, sign.outline, '#ffffff', kind === 'interstate' ? { color: '#2b2b2b', width: (1.1 * ratio) / scale } : undefined);
   for (const part of sign.parts) paintPath(ctx, part, part.fill);
-  return ctx.getImageData(0, 0, w, h);
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
 }
 
 /**
- * Supply the marker images whenever the map asks for them. The style has no sprite sheet, so they are
- * drawn here; asking on demand covers the first load and the style MapLibre rebuilds after the browser
- * takes the graphics context away and gives it back.
+ * Supply the sign images when a tile first needs them. A resolver, not a `styleimagemissing` listener:
+ * MapLibre 6 fires that event after it has answered the tile, so an image added there reached only later
+ * tiles and the first tile to need each sign showed the number with no sign behind it. The map keeps
+ * the resolver for the style it rebuilds after the browser takes the graphics context away.
  */
 export function installRoadShields(map: MlMap): void {
-  map.on('styleimagemissing', (e: { id: string }) => {
-    const match = /^shield-(interstate|us|state)-(2|3)$/.exec(e.id);
-    if (!match || map.hasImage(e.id)) return;
+  map.setMissingStyleImageResolver((id: string) => {
+    const match = /^shield-(interstate|us|state)-(2|3)$/.exec(id);
+    if (!match || map.hasImage(id)) return;
     const ratio = 2;
     const data = drawMarker(match[1] as MarkerKind, match[2] as '2' | '3', ratio);
-    if (data) map.addImage(e.id, data, { pixelRatio: ratio });
+    if (data) map.addImage(id, data, { pixelRatio: ratio });
   });
 }

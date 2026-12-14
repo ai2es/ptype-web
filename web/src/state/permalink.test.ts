@@ -23,8 +23,14 @@ describe('stateToQuery', () => {
     expect(stateToQuery(base)).toBe('init=2026-12-14T12:00Z&fh=6&fields=t2m');
   });
 
-  it('writes nothing before a run is chosen', () => {
-    expect(stateToQuery({ ...base, init: null })).toBe('');
+  it('leaves the run out before one is chosen, or keeps the one the page is opening', () => {
+    expect(stateToQuery({ ...base, init: null })).toBe('fields=t2m');
+    expect(stateToQuery({ ...base, init: null, showUncertainty: true }, { init: '2026-12-14T06:00Z', fhour: 3 })).toBe(
+      'init=2026-12-14T06:00Z&fh=3&fields=t2m&unc=1',
+    );
+    expect(stateToQuery({ ...base, init: null }, { init: '2026-12-14T06:00Z', fhour: null })).toBe('init=2026-12-14T06:00Z&fields=t2m');
+    // Once a run is chosen it wins over the pending one.
+    expect(stateToQuery(base, { init: '2026-12-14T06:00Z', fhour: 3 })).toBe('init=2026-12-14T12:00Z&fh=6&fields=t2m');
   });
 
   it('writes every changed setting, readably', () => {
@@ -98,9 +104,9 @@ describe('queryToState', () => {
     expect(patch.mapView).toEqual({ zoom: 5, lat: 40, lon: -100 });
   });
 
-  it('clamps values outside their range', () => {
+  it('clamps values outside their range and wraps longitudes', () => {
     const { patch } = read('map=20/89/-200&op=5');
-    expect(patch.mapView).toEqual({ zoom: 13, lat: 85, lon: -180 });
+    expect(patch.mapView).toEqual({ zoom: 13, lat: 85, lon: 160 });
     expect(patch.ptypeOpacity).toBe(1);
     expect(read('map=1/0/0&op=0').patch).toMatchObject({ mapView: { zoom: 3 }, ptypeOpacity: 0.3 });
   });
@@ -117,5 +123,10 @@ describe('queryToState', () => {
     });
     expect(read('fh=2.5&lat=95&lon=0').fhour).toBeNull();
     expect(read('lat=95&lon=0').patch.point).toBeUndefined();
+  });
+
+  it('keeps a sounding point picked on another copy of the world', () => {
+    expect(read('lat=39.740&lon=255.010').patch.point).toEqual({ lat: 39.74, lon: expect.closeTo(-104.99, 6) });
+    expect(read('lat=39.740&lon=-464.990').patch.point).toEqual({ lat: 39.74, lon: expect.closeTo(-104.99, 6) });
   });
 });

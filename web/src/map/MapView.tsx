@@ -7,7 +7,7 @@ import { PTYPE_STYLES } from '../config/ptypeStyle';
 import { useApp, type BoundaryId } from '../state/store';
 import { sampleHover, type HoverValue } from './hoverData';
 import { installRoadShields } from './roads';
-import { BOUNDARY_LAYERS, buildStyle, MAP_MAX_ZOOM, MAP_MIN_ZOOM } from './style';
+import { BOUNDARY_LAYERS, buildStyle, mapMaxZoom, MAP_MIN_ZOOM } from './style';
 import { setBasemap } from './terrain';
 import { useWeatherData } from './useWeatherData';
 import { WeatherLayers } from './WeatherLayers';
@@ -44,7 +44,7 @@ export function MapView() {
         style: buildStyle(),
         ...start,
         minZoom: MAP_MIN_ZOOM,
-        maxZoom: MAP_MAX_ZOOM,
+        maxZoom: mapMaxZoom(),
         dragRotate: false,
         pitchWithRotate: false,
         keyboard: false, // arrow keys step through time instead
@@ -88,13 +88,19 @@ export function MapView() {
         startLayers();
       });
     });
-    map.on('moveend', () => {
+    map.on('moveend', (e) => {
       const c = map.getCenter();
       setView({ zoom: map.getZoom(), lat: c.lat });
-      useApp.getState().set({ mapView: { lon: c.wrap().lng, lat: c.lat, zoom: map.getZoom() } });
+      // Kept for links once someone moves the map (a drag, scroll or zoom button has an originalEvent), or
+      // when a link set it; the map settling into its default view on load leaves links without `map=`.
+      if (e.originalEvent || useApp.getState().mapView) {
+        useApp.getState().set({ mapView: { lon: c.wrap().lng, lat: c.lat, zoom: map.getZoom() } });
+      }
     });
     map.on('click', (e) => {
-      useApp.getState().setPoint({ lon: e.lngLat.lng, lat: e.lngLat.lat });
+      // A click on another copy of the world has a longitude past ±180; a link would drop it.
+      const p = e.lngLat.wrap();
+      useApp.getState().setPoint({ lon: p.lng, lat: p.lat });
     });
     map.on('mousemove', (e) => {
       const value = sampleHover(e.lngLat.lng, e.lngLat.lat);

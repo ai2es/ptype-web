@@ -40,7 +40,24 @@ function CopyLinkButton() {
   const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
   const [link, setLink] = useState('');
   const timer = useRef(0);
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  // The link box closes with Escape or a click anywhere else.
+  useEffect(() => {
+    if (status !== 'manual') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setStatus('idle');
+    };
+    const onDown = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setStatus('idle');
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown);
+    };
+  }, [status]);
   const copy = async () => {
     const href = syncUrl();
     setLink(href);
@@ -54,7 +71,7 @@ function CopyLinkButton() {
     }
   };
   return (
-    <div className="share">
+    <div className="share" ref={box}>
       <button
         type="button" className="btn btn-ghost share-button" onClick={copy}
         title="Copy a link to this view: run, forecast hour, layers, map position and sounding point"

@@ -29,10 +29,14 @@ export function applyUrlState(): void {
   useApp.getState().set(readUrl().patch);
 }
 
-/** Write the state into the address now and return the full link (the "Copy link" button). */
+/**
+ * Write the state into the address now and return the full link (the "Copy link" button). While the page
+ * is still choosing a run, the run and hour already in the address are kept.
+ */
 export function syncUrl(): string {
-  const query = stateToQuery(useApp.getState());
-  if (query) window.history.replaceState(null, '', `${window.location.pathname}?${query}`);
+  const s = useApp.getState();
+  const query = stateToQuery(s, s.init ? undefined : readUrl());
+  window.history.replaceState(null, '', `${window.location.pathname}?${query}`);
   return window.location.href;
 }
 
@@ -40,6 +44,13 @@ export async function startApp(): Promise<void> {
   const app = useApp.getState();
   // The settings in the address were applied by applyUrlState before the first render.
   const url = readUrl();
+
+  // Keep the address in step from the start, so a setting changed while the run list loads is in it.
+  let timer = 0;
+  useApp.subscribe(() => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(syncUrl, 250);
+  });
 
   let latestPtype: InitIso | null = null;
   try {
@@ -55,12 +66,6 @@ export async function startApp(): Promise<void> {
   const fhour = url.fhour ?? entry?.forecastHours[0] ?? 1;
   useApp.getState().setInit(init);
   useApp.getState().setFhour(Math.min(fhour, maxFhour(init)));
-
-  let timer = 0;
-  useApp.subscribe(() => {
-    window.clearTimeout(timer);
-    timer = window.setTimeout(syncUrl, 250);
-  });
   syncUrl();
   watchManifest();
 }

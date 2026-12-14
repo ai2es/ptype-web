@@ -95,7 +95,7 @@ export function LayerMenu() {
       ))}
 
       <section>
-        <h3>Boundaries and places</h3>
+        <h3>Boundaries, roads and cities</h3>
         {BOUNDARIES.map((b) => (
           <label className="check" key={b.id}>
             <input type="checkbox" checked={s.boundaries[b.id]} onChange={() => s.toggleBoundary(b.id)} />

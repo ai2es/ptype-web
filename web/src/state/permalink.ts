@@ -3,7 +3,7 @@
  * the header's "Copy link" button copies it, so a link reopens the same run, hour, layers and map view.
  *
  * Parameters (all optional; a setting still at its first-load value is left out):
- *   init=2026-12-14T12:00Z  fh=6          model run and forecast hour (always written)
+ *   init=2026-12-14T12:00Z  fh=6          model run and forecast hour (written once a run is chosen)
  *   mode=trend                            model trend mode
  *   basemap=terrain
  *   lat=39.740&lon=-104.990               sounding point
@@ -36,6 +36,8 @@ const BOUNDARY_IDS = Object.keys(DISPLAY_DEFAULTS.boundaries) as BoundaryId[];
 const OPACITY_RANGE = [0.3, 1] as const;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+/** Longitude in [-180, 180]: a point picked on another copy of the world is the same place. */
+const wrapLon = (lon: number) => (lon >= -180 && lon <= 180 ? lon : ((((lon + 180) % 360) + 360) % 360) - 180);
 
 function num(raw: string | null): number | null {
   if (raw === null || raw.trim() === '') return null;
@@ -65,7 +67,7 @@ export function queryToState(q: URLSearchParams, isField: (id: string) => boolea
 
   const lat = num(q.get('lat'));
   const lon = num(q.get('lon'));
-  if (lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) patch.point = { lat, lon };
+  if (lat !== null && lon !== null && Math.abs(lat) <= 90) patch.point = { lat, lon: wrapLon(lon) };
 
   if (q.has('fields')) patch.activeFields = [...new Set(q.get('fields')!.split(',').filter(isField))];
   if (q.get('mode') === 'trend') patch.mode = 'trend';
@@ -74,7 +76,7 @@ export function queryToState(q: URLSearchParams, isField: (id: string) => boolea
   const view = (q.get('map') ?? '').split('/').map((p) => num(p));
   if (view.length === 3 && view.every((v) => v !== null)) {
     const [zoom, vlat, vlon] = view as number[];
-    patch.mapView = { zoom: clamp(zoom, MAP_MIN_ZOOM, MAP_MAX_ZOOM), lat: clamp(vlat, -85, 85), lon: clamp(vlon, -180, 180) };
+    patch.mapView = { zoom: clamp(zoom, MAP_MIN_ZOOM, MAP_MAX_ZOOM), lat: clamp(vlat, -85, 85), lon: wrapLon(vlon) };
   }
 
   if (q.has('layers')) {
@@ -102,12 +104,19 @@ function ptypeChoice(s: Pick<LinkedState, 'showPtype' | 'showBourgouin'>): 'nn' 
 }
 
 /**
- * Write the state as a query string (no leading "?"), or '' before a run is chosen. Commas, slashes and
- * colons are left as they are, which a query string allows, so the link stays readable.
+ * Write the state as a query string (no leading "?"). Commas, slashes and colons are left as they are,
+ * which a query string allows, so the link stays readable.
+ *
+ * Until a run is chosen (the page is still loading), `pending` is the run and hour the page is about to
+ * open, from its own address: written in their place, so a link copied then still names them. With
+ * neither, the link has no run and opens the latest.
  */
-export function stateToQuery(s: LinkedState): string {
-  if (!s.init) return '';
-  const p: [string, string][] = [['init', s.init], ['fh', String(s.fhour)]];
+export function stateToQuery(s: LinkedState, pending?: { init: InitIso | null; fhour: number | null }): string {
+  const p: [string, string][] = [];
+  const init = s.init ?? pending?.init ?? null;
+  const fhour = s.init ? s.fhour : (pending?.fhour ?? null);
+  if (init) p.push(['init', init]);
+  if (init && fhour !== null) p.push(['fh', String(fhour)]);
   if (s.mode === 'trend') p.push(['mode', 'trend']);
   if (s.basemap === 'terrain') p.push(['basemap', 'terrain']);
   if (s.point) p.push(['lat', s.point.lat.toFixed(3)], ['lon', s.point.lon.toFixed(3)]);
