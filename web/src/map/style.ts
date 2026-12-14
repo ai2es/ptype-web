@@ -1,11 +1,16 @@
-/** MapLibre style: a plain basemap from OpenFreeMap vector tiles plus boundary overlays. */
+/** MapLibre style: a plain basemap from OpenFreeMap vector tiles plus boundary overlays and roads. */
 import type { StyleSpecification } from 'maplibre-gl';
 import { siteUrl } from '../config/dataSources';
 import type { BoundaryId } from '../state/store';
+import { ROAD_LAYER_IDS, roadLabelLayers, roadLineLayers } from './roads';
 
 export const BASEMAP_TILEJSON = 'https://tiles.openfreemap.org/planet';
 export const GLYPHS_URL = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
 export const LABEL_FONT = 'Noto Sans Regular';
+
+/** Zoom limits: the whole country at the far end, enough to read major city streets at the near one. */
+export const MAP_MIN_ZOOM = 3;
+export const MAP_MAX_ZOOM = 13;
 
 /** Weather fills are inserted below this layer, contours and barbs below ANCHOR_LINES. */
 export const ANCHOR_FILLS = 'anchor-fills';
@@ -16,7 +21,7 @@ export const BOUNDARY_LAYERS: Record<BoundaryId, string[]> = {
   states: ['states'],
   counties: ['counties'],
   cwas: ['cwas', 'cwa-labels'],
-  highways: ['highways-casing', 'highways'],
+  roads: ROAD_LAYER_IDS,
   cities: ['cities'],
 };
 
@@ -38,16 +43,7 @@ export function buildStyle(): StyleSpecification {
         id: 'counties', type: 'line', source: 'counties', minzoom: 5,
         paint: { 'line-color': '#7a7d80', 'line-width': 0.5 },
       },
-      {
-        id: 'highways-casing', type: 'line', source: 'basemap', 'source-layer': 'transportation', minzoom: 4,
-        filter: ['in', ['get', 'class'], ['literal', ['motorway', 'trunk']]],
-        paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 4, 1.2, 8, 3] },
-      },
-      {
-        id: 'highways', type: 'line', source: 'basemap', 'source-layer': 'transportation', minzoom: 4,
-        filter: ['in', ['get', 'class'], ['literal', ['motorway', 'trunk']]],
-        paint: { 'line-color': '#9a5b2e', 'line-width': ['interpolate', ['linear'], ['zoom'], 4, 0.5, 8, 1.5] },
-      },
+      ...roadLineLayers(),
       {
         id: 'cwas', type: 'line', source: 'cwas',
         paint: { 'line-color': '#012169', 'line-width': 1.4, 'line-dasharray': [3, 2] },
@@ -68,6 +64,7 @@ export function buildStyle(): StyleSpecification {
         layout: { 'text-field': ['get', 'CWA'], 'text-font': ['Noto Sans Bold'], 'text-size': 11 },
         paint: { 'text-color': '#012169', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
       },
+      ...roadLabelLayers(),
       {
         id: 'cities', type: 'symbol', source: 'basemap', 'source-layer': 'place',
         filter: ['in', ['get', 'class'], ['literal', ['city', 'town']]],

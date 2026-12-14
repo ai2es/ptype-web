@@ -1,7 +1,8 @@
 import aiLogo from '../assets/ai2es.png';
 import ciraLogo from '../assets/CIRA.png';
 import ncarLogo from '../assets/nsf-ncar.png';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { syncUrl } from '../state/startup';
 import { useApp } from '../state/store';
 
 export const FULL_TITLE = 'Machine Learning Precipitation-Type Uncertainty Analysis';
@@ -31,6 +32,45 @@ function useTitleFits() {
   return { heading, ruler, fits };
 }
 
+/**
+ * Copies a link that reopens this exact setup (see state/permalink.ts). Where the browser will not let the
+ * page write to the clipboard (an http address, or permission refused) the link is shown to copy by hand.
+ */
+function CopyLinkButton() {
+  const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
+  const [link, setLink] = useState('');
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const copy = async () => {
+    const href = syncUrl();
+    setLink(href);
+    window.clearTimeout(timer.current);
+    try {
+      await navigator.clipboard.writeText(href);
+      setStatus('copied');
+      timer.current = window.setTimeout(() => setStatus('idle'), 2000);
+    } catch {
+      setStatus('manual');
+    }
+  };
+  return (
+    <div className="share">
+      <button
+        type="button" className="btn btn-ghost share-button" onClick={copy}
+        title="Copy a link to this view: run, forecast hour, layers, map position and sounding point"
+      >
+        <span aria-live="polite">{status === 'copied' ? 'Link copied' : 'Copy link'}</span>
+      </button>
+      {status === 'manual' && (
+        <div className="share-popover" role="dialog" aria-label="Link to this view">
+          <input readOnly value={link} autoFocus onFocus={(e) => e.target.select()} aria-label="Link to this view" />
+          <button type="button" className="btn small" onClick={() => setStatus('idle')}>Close</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Header() {
   const set = useApp((s) => s.set);
   const { heading, ruler, fits } = useTitleFits();
@@ -55,6 +95,7 @@ export function Header() {
       <div className="header-right">
         <img className="logo" src={ciraLogo} alt="CIRA" />
         <img className="logo" src={aiLogo} alt="AI2ES" />
+        <CopyLinkButton />
         <button type="button" className="btn btn-ghost" onClick={() => set({ helpOpen: true })} title="Keyboard shortcuts (?)">
           Shortcuts
         </button>
