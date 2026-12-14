@@ -2,7 +2,7 @@
 # Rebuild the boundary overlays in public/overlays (needs GDAL's ogr2ogr and curl).
 #   counties.geojson  US counties (Census 2010 20m file already in this repo)
 #   cwas.geojson      NWS county warning areas (weather.gov/gis/CWABounds)
-# Highways, cities, states and coastlines come from the vector basemap tiles.
+# Roads, cities, states and coastlines come from the vector basemap tiles (src/map/roads.ts, style.ts).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=public/overlays

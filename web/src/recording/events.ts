@@ -4,7 +4,6 @@
  * tools/ptype_recording.py reads the same format; change SCHEMA_VERSION when a field changes meaning.
  */
 import type { BoundaryId, Mode } from '../state/store';
-import type { Places } from '../map/schools';
 import type { SoundingStats } from '../sounding/stats';
 
 export const SCHEMA_VERSION = 1;
@@ -47,7 +46,6 @@ export interface LayerFields {
   maskToPrecip: boolean;
   ptypeOpacity: number;
   boundaries: Record<BoundaryId, boolean>;
-  places: Places;
   basemap: 'plain' | 'terrain';
 }
 

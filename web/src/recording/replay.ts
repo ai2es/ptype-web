@@ -57,8 +57,8 @@ export function applyEvent(state: ReplayState, ev: RecEvent): ReplayState {
     case 'map_view':
       return { ...state, mapView: { lon: ev.lon, lat: ev.lat, zoom: ev.zoom } };
     case 'layers': {
-      const { activeFields, showPtype, showBourgouin, showUncertainty, maskToPrecip, ptypeOpacity, boundaries, places, basemap } = ev;
-      return { ...state, layers: { activeFields, showPtype, showBourgouin, showUncertainty, maskToPrecip, ptypeOpacity, boundaries, places, basemap } };
+      const { activeFields, showPtype, showBourgouin, showUncertainty, maskToPrecip, ptypeOpacity, boundaries, basemap } = ev;
+      return { ...state, layers: { activeFields, showPtype, showBourgouin, showUncertainty, maskToPrecip, ptypeOpacity, boundaries, basemap } };
     }
     case 'point':
       return { ...state, point: ev.point, sounding: ev.point ? state.sounding : null };

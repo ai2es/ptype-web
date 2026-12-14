@@ -1,10 +1,14 @@
 /** Plays a recording back in the app by putting each of its frames into the app state. */
 import { useApp, type AppState, type SoundingState } from '../state/store';
+import type { MapViewFields } from './events';
+import { currentMapView, jumpMapTo } from './instrument';
 import { recorder, parseJsonl } from './recorder';
 import { buildFrames, type ReplayFrame } from './replay';
 
 /** What the app was showing before the replay, put back on exit. */
 let before: Partial<AppState> | null = null;
+/** Where the map was, which the store only knows once the map has been moved. */
+let viewBefore: MapViewFields | null = null;
 
 function soundingState(f: ReplayFrame): SoundingState {
   const so = f.state.sounding;
@@ -59,8 +63,9 @@ export function openReplay(name: string, text: string): void {
   if (frames.length === 0) throw new Error('The recording is empty.');
   const s = useApp.getState();
   if (!s.replay) {
-    const { init, fhour, mode, point, mapView, activeFields, showPtype, showBourgouin, showUncertainty, maskToPrecip, ptypeOpacity, boundaries, places, basemap, editSigma, lockRh, sounding } = s;
-    before = { init, fhour, mode, point, mapView, activeFields, showPtype, showBourgouin, showUncertainty, maskToPrecip, ptypeOpacity, boundaries, places, basemap, editSigma, lockRh, sounding };
+    const { init, fhour, mode, point, mapView, activeFields, showPtype, showBourgouin, showUncertainty, maskToPrecip, ptypeOpacity, boundaries, basemap, editSigma, lockRh, sounding } = s;
+    before = { init, fhour, mode, point, mapView, activeFields, showPtype, showBourgouin, showUncertainty, maskToPrecip, ptypeOpacity, boundaries, basemap, editSigma, lockRh, sounding };
+    viewBefore = currentMapView();
   }
   s.set({ playing: false, replay: { name, frames, index: 0, playing: false, speed: 1 } });
   showFrame(0);
@@ -70,7 +75,9 @@ export function closeReplay(): void {
   const { set, replay } = useApp.getState();
   if (!replay) return;
   set({ ...(before ?? {}), replay: null });
+  if (viewBefore) jumpMapTo(viewBefore);
   before = null;
+  viewBefore = null;
 }
 
 /** Real-time gaps longer than this are cut short during playback: forecasters pause to think. */

@@ -2,8 +2,8 @@
 import { hrrrAvailable } from '../data/hrrr';
 import { fetchManifest } from '../data/manifest';
 import { FIELD_BY_ID } from '../fields/registry';
-import { formatPlaces, parsePlaces } from '../map/schools';
-import { normalizeInit, shiftInit, toInitIso, type InitIso } from '../time/times';
+import { shiftInit, toInitIso, type InitIso } from '../time/times';
+import { queryToState, stateToQuery } from './permalink';
 import { watchManifest } from './refresh';
 import { maxFhour, useApp } from './store';
 
@@ -18,47 +18,39 @@ export async function latestHrrrInit(): Promise<InitIso> {
 }
 
 function readUrl() {
-  const q = new URLSearchParams(window.location.search);
-  const patch: Partial<ReturnType<typeof useApp.getState>> = {};
-  let init: InitIso | null = null;
-  try {
-    const raw = q.get('init');
-    if (raw) init = normalizeInit(raw);
-  } catch {
-    init = null;
-  }
-  const lat = Number(q.get('lat'));
-  const lon = Number(q.get('lon'));
-  if (q.has('lat') && q.has('lon') && Number.isFinite(lat) && Number.isFinite(lon)) patch.point = { lat, lon };
-  if (q.has('fields')) patch.activeFields = q.get('fields')!.split(',').filter((id) => FIELD_BY_ID.has(id));
-  if (q.get('mode') === 'trend') patch.mode = 'trend';
-  if (q.get('basemap') === 'terrain') patch.basemap = 'terrain';
-  if (q.has('places')) patch.places = parsePlaces(q.get('places'));
-  const fh = Number(q.get('fh'));
-  return { init, fhour: q.has('fh') && Number.isInteger(fh) && fh >= 0 ? fh : null, patch };
+  return queryToState(new URLSearchParams(window.location.search), (id) => FIELD_BY_ID.has(id));
 }
 
-function writeUrl() {
+/**
+ * Put the settings in the address into the state. Called before the first render, so the map is created
+ * at a linked view and the linked layers are on from the start.
+ */
+export function applyUrlState(): void {
+  useApp.getState().set(readUrl().patch);
+}
+
+/**
+ * Write the state into the address now and return the full link (the "Copy link" button). While the page
+ * is still choosing a run, the run and hour already in the address are kept.
+ */
+export function syncUrl(): string {
   const s = useApp.getState();
-  if (!s.init) return;
-  const q = new URLSearchParams();
-  q.set('init', s.init);
-  q.set('fh', String(s.fhour));
-  if (s.mode === 'trend') q.set('mode', 'trend');
-  if (s.basemap === 'terrain') q.set('basemap', 'terrain');
-  if (formatPlaces(s.places)) q.set('places', formatPlaces(s.places));
-  if (s.point) {
-    q.set('lat', s.point.lat.toFixed(3));
-    q.set('lon', s.point.lon.toFixed(3));
-  }
-  q.set('fields', s.activeFields.join(','));
-  window.history.replaceState(null, '', `${window.location.pathname}?${q}`);
+  const query = stateToQuery(s, s.init ? undefined : readUrl());
+  window.history.replaceState(null, '', `${window.location.pathname}?${query}`);
+  return window.location.href;
 }
 
 export async function startApp(): Promise<void> {
   const app = useApp.getState();
+  // The settings in the address were applied by applyUrlState before the first render.
   const url = readUrl();
-  app.set(url.patch);
+
+  // Keep the address in step from the start, so a setting changed while the run list loads is in it.
+  let timer = 0;
+  useApp.subscribe(() => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(syncUrl, 250);
+  });
 
   let latestPtype: InitIso | null = null;
   try {
@@ -74,12 +66,6 @@ export async function startApp(): Promise<void> {
   const fhour = url.fhour ?? entry?.forecastHours[0] ?? 1;
   useApp.getState().setInit(init);
   useApp.getState().setFhour(Math.min(fhour, maxFhour(init)));
-
-  let timer = 0;
-  useApp.subscribe(() => {
-    window.clearTimeout(timer);
-    timer = window.setTimeout(writeUrl, 250);
-  });
-  writeUrl();
+  syncUrl();
   watchManifest();
 }
