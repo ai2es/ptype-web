@@ -18,10 +18,10 @@ function download(file: SavedRecording): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-/** 2026-01-31 12:34 UTC, from ptype-rec_20260131T123456Z_abc123.jsonl. */
+/** 2026-01-31 12:34:56 UTC, from ptype-rec_20260131T123456Z_abc123.jsonl. Seconds tell two short recordings apart. */
 function startedLabel(filename: string): string {
-  const m = /_(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})/.exec(filename);
-  return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} UTC` : filename;
+  const m = /_(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/.exec(filename);
+  return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]} UTC` : filename;
 }
 
 const clock = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
@@ -118,7 +118,9 @@ export function RecordControls() {
 
   // The session being recorded is in storage too, as its backup; it is not offered until it is stopped.
   const stored = kept.filter((f) => !(active && f.filename === recorder.filename));
-  const files = last && !active && !stored.some((f) => f.filename === last.filename) ? [last, ...stored] : stored;
+  // The recording just stopped is taken from memory: if the storage was full, its copy there is an older,
+  // shorter one.
+  const files = last && !active ? [last, ...stored.filter((f) => f.filename !== last.filename)] : stored;
   const unfinished = files.some((f) => !f.complete);
 
   return (
