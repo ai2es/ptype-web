@@ -10,9 +10,13 @@ import { applyEdit, beginEdit, endEdit, resetSounding } from '../sounding/contro
 import { cloneProfile, editThermo, editWind, type Profile } from '../sounding/profile';
 import { useApp } from '../state/store';
 import type { EventOf, RecEvent } from './events';
+import { syncUrl } from '../state/startup';
 import { attachRecorder, setMapSource, startRecording, stopRecording } from './instrument';
 import { parseJsonl, recorder } from './recorder';
 import { closeReplay, openReplay, showFrame, stepEvent } from './replayControl';
+
+// The field registry needs the map library, which only a browser loads; the address code only asks it for ids.
+vi.mock('../fields/registry', () => ({ FIELD_BY_ID: new Map([['t2m', {}], ['mslp', {}], ['refc', {}]]) }));
 
 // Stands in for the network: rain becomes likelier as the warmest level warms, and wind raises uncertainty.
 vi.mock('../model/ptypeModel', () => ({
@@ -37,6 +41,9 @@ const settle = async () => {
   for (let k = 0; k < 10; k++) await Promise.resolve();
 };
 const app = () => useApp.getState();
+
+/** The address bar. */
+const location = { href: 'http://localhost/', pathname: '/', search: '' };
 
 /** The map, as far as the recorder sees it. */
 const map = { view: { lon: -96.5, lat: 41.5, zoom: 4.4 }, jumps: [] as { lon: number; lat: number; zoom: number }[] };
@@ -66,7 +73,7 @@ const events = () => recorder.sorted();
 const ofType = <T extends RecEvent['type']>(type: T) => events().filter((e): e is EventOf<T> => e.type === type);
 
 beforeAll(() => {
-  vi.stubGlobal('window', { innerWidth: 1440, innerHeight: 900 });
+  vi.stubGlobal('window', { innerWidth: 1440, innerHeight: 900, location, history: { replaceState: (_: unknown, __: string, url: string) => void (location.href = `http://localhost${url}`) } });
   attachRecorder();
 });
 
@@ -85,13 +92,14 @@ afterEach(() => {
 describe('recording from the app state', () => {
   it('starts with where the app is, including a map that has not been moved', () => {
     expect(app().mapView).toBeNull();
+    app().setPoint({ lon: -94.612345, lat: 39.123456 });
     startRecording();
     const start = events()[0] as EventOf<'session_start'>;
     expect(start).toMatchObject({
       type: 'session_start',
       time: { init: '2026-01-15T12:00Z', fhour: 6, valid: '2026-01-15T18:00Z', mode: 'run' },
       map_view: { lon: -96.5, lat: 41.5, zoom: 4.4 },
-      point: null,
+      point: { lon: -94.6123, lat: 39.1235 },
       layers: { showUncertainty: false, activeFields: ['t2m'], boundaries: { roads: true } },
       edit_option: { editSigma: 2, lockRh: false },
       viewport: { width: 1440, height: 900 },
@@ -162,7 +170,7 @@ describe('recording from the app state', () => {
     app().setSounding({ status: 'ready' });
     const loads = ofType('sounding_load');
     expect(loads).toHaveLength(1);
-    expect(loads[0]).toMatchObject({ sounding_id: 1, init: '2026-01-15T12:00Z', fhour: 6, point: { lon: -94.61, lat: 39.12 }, cell: { lon: -94.6, lat: 39.13 } });
+    expect(loads[0]).toMatchObject({ sounding_id: 1, cause: 'click', init: '2026-01-15T12:00Z', fhour: 6, point: { lon: -94.61, lat: 39.12 }, cell: { lon: -94.6, lat: 39.13 } });
     expect(loads[0].profile.t).toHaveLength(21);
     expect(loads[0].probs!.rain).toBeCloseTo(0.4, 3);
     expect(loads[0].stats.surfaceTemp).toBe(1);
@@ -174,6 +182,7 @@ describe('recording from the app state', () => {
     await settle();
     startRecording();
     const load = ofType('sounding_load')[0];
+    expect(load.cause).toBe('start');
     expect(load.profile.t[4]).toBeCloseTo(original.t[4], 3);
     expect(load.current!.after.t[4]).toBeCloseTo(original.t[4] + 2, 3);
     expect(load.current!.probs!.rain).toBeGreaterThan(load.probs!.rain);
@@ -234,8 +243,93 @@ describe('recording from the app state', () => {
     app().set({ sounding: { status: 'ready', cell: { lon: -94.6, lat: 39.13 }, original: next, current: cloneProfile(next) } });
     app().setSounding({ prediction: { probs: [0.25, 0.25, 0.25, 0.25], u: 0.5 }, originalPrediction: { probs: [0.25, 0.25, 0.25, 0.25], u: 0.5 } });
     await drag({ source: 'skewt', var: 't', input: 'drag', level: 0 }, (s) => ({ profile: editThermo(s, 't', 0, 1, { sigma: 0, lockRh: false }), delta: [1] }));
-    expect(ofType('sounding_load').map((e) => [e.sounding_id, e.fhour])).toEqual([[1, 6], [2, 7]]);
+    expect(ofType('sounding_load').map((e) => [e.sounding_id, e.fhour, e.cause])).toEqual([[1, 6, 'click'], [2, 7, 'time']]);
     expect(ofType('edit').map((e) => [e.edit_id, e.sounding_id])).toEqual([[1, 1], [2, 2]]);
+  });
+});
+
+describe('what the analysis counts', () => {
+  const nextHour = (fhour: number, rain: number) => {
+    app().setFhour(fhour);
+    const profile = { ...cloneProfile(original), t: original.t.map((t) => t - fhour / 10) };
+    app().set({ sounding: { status: 'ready', cell: { lon: -94.6, lat: 39.13 }, original: profile, current: cloneProfile(profile) } });
+    const prediction = { probs: [rain, 1 - rain, 0, 0], u: 0.3 };
+    app().setSounding({ prediction, originalPrediction: prediction });
+  };
+
+  it('does not count the animation as opening a sounding every hour', async () => {
+    startRecording();
+    await openSounding();
+    app().set({ playing: true });
+    for (const h of [7, 8, 9, 10]) nextHour(h, h / 20);
+    expect(ofType('time').map((e) => [e.fhour, e.cause])).toEqual([[7, 'play'], [8, 'play'], [9, 'play'], [10, 'play']]);
+    // Nothing was opened by the forecaster while it played.
+    expect(ofType('sounding_load')).toHaveLength(1);
+    // The sounding it stopped on is the one they are now looking at.
+    app().set({ playing: false });
+    expect(ofType('sounding_load').map((e) => [e.sounding_id, e.fhour, e.cause, e.probs!.rain])).toEqual([[1, 6, 'click', 0.4], [2, 10, 'play', 0.5]]);
+    // Stepping by hand is the forecaster's doing.
+    nextHour(11, 0.6);
+    expect(ofType('sounding_load').at(-1)).toMatchObject({ sounding_id: 3, fhour: 11, cause: 'time' });
+  });
+
+  it('writes a sounding edited while the animation runs, so the edit has something to belong to', async () => {
+    startRecording();
+    await openSounding();
+    app().set({ playing: true });
+    nextHour(7, 0.35);
+    await drag({ source: 'skewt', var: 't', input: 'drag', level: 0 }, (s) => ({ profile: editThermo(s, 't', 0, 1, { sigma: 0, lockRh: false }), delta: [1] }));
+    expect(ofType('sounding_load').map((e) => [e.sounding_id, e.fhour, e.cause])).toEqual([[1, 6, 'click'], [2, 7, 'play']]);
+    expect(ofType('edit')).toMatchObject([{ sounding_id: 2 }]);
+  });
+
+  it('keeps the original probabilities when a handle is grabbed before the network has answered', async () => {
+    startRecording();
+    app().setPoint({ lon: -94.61, lat: 39.12 });
+    app().set({ sounding: { status: 'ready', cell: { lon: -94.6, lat: 39.13 }, original, current: cloneProfile(original) } });
+    // Grabbed at once: the sounding has to be written now, without probabilities.
+    beginEdit({ source: 'skewt', var: 't', input: 'drag', level: 6 });
+    expect(ofType('sounding_load')).toMatchObject([{ sounding_id: 1, probs: null, uncertainty: null }]);
+    applyEdit(editThermo(original, 't', 6, 3, { sigma: 2, lockRh: false }), [3]);
+    // The network's answer for the forecast profile arrives while the handle is still held.
+    app().setSounding({ originalPrediction: { probs: [0.4, 0.3, 0.15, 0.15], u: 0.25 } });
+    endEdit();
+    await settle();
+    const loads = ofType('sounding_load');
+    expect(loads).toHaveLength(1);
+    expect(loads[0]).toMatchObject({ seq: 2, probs: { rain: 0.4, snow: 0.3 }, uncertainty: 0.25 });
+    expect(events().map((e) => e.type)).toEqual(['session_start', 'point', 'sounding_load', 'edit']);
+    // And it is in the backup, not only in memory.
+    const items = new Map<string, string>();
+    recorder.persist({ length: 0, key: () => null, getItem: (k) => items.get(k) ?? null, setItem: (k, v) => void items.set(k, v), removeItem: (k) => void items.delete(k) });
+    expect([...items.values()][0]).toContain('\\"rain\\":0.4');
+  });
+
+  it('writes arrow-key nudges before whatever is done next', async () => {
+    vi.useFakeTimers();
+    try {
+      startRecording();
+      await openSounding();
+      for (let k = 0; k < 2; k++) {
+        beginEdit({ source: 'skewt', var: 't', input: 'key', level: 0 });
+        // As the skew-T reports a key press: begin and the change; the run ends itself when the keys stop.
+        applyEdit(editThermo(app().sounding.current!, 't', 0, 0.5, { sigma: 0, lockRh: false }), [0.5]);
+      }
+      // Within the second in which another key press would have joined the run.
+      vi.advanceTimersByTime(300);
+      app().set({ showUncertainty: true });
+      await settle();
+      const order = events().map((e) => e.type);
+      expect(order.slice(-2)).toEqual(['edit', 'layers']);
+      const edit = ofType('edit')[0];
+      const layers = ofType('layers')[0];
+      expect(edit).toMatchObject({ input: 'key', delta: { t: 1 } });
+      expect(edit.seq).toBeLessThan(layers.seq);
+      // The edit is timed at its last key press, not at the toggle that closed it.
+      expect(edit.ms).toBeLessThanOrEqual(layers.ms - 300);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -335,6 +429,21 @@ describe('replaying into the app state', () => {
     expect(app()).toMatchObject(live);
     // The map goes back to where it was, without the store gaining a view that a link would then carry.
     expect(map.jumps.at(-1)).toEqual({ lon: -90, lat: 38, zoom: 5.5 });
+  });
+
+  it('leaves the address alone, so a reload or a copied link goes back to the view from before', async () => {
+    const text = await recordSession();
+    useApp.setState({ ...INITIAL, init: '2026-02-01T00:00Z', fhour: 3, activeFields: ['refc'] }, true);
+    const own = syncUrl();
+    expect(own).toContain('init=2026-02-01T00:00Z&fh=3');
+    openReplay('session.jsonl', text);
+    showFrame(app().replay!.frames.length - 1);
+    expect(app()).toMatchObject({ init: '2026-01-15T12:00Z', fhour: 9 });
+    // Copy link during playback.
+    expect(syncUrl()).toBe(own);
+    expect(location.href).toBe(own);
+    closeReplay();
+    expect(syncUrl()).toBe(own);
   });
 
   it('refuses a file that is not a recording, and to open one while recording', async () => {

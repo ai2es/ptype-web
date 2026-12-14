@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { showFrame, stepEvent } from '../recording/replayControl';
 import { FRAME_SPEEDS, loopFrames, useApp } from '../state/store';
 
 export const SHORTCUTS: { keys: string; action: string }[] = [
@@ -23,6 +24,23 @@ export function useKeyboardShortcuts() {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
       const s = useApp.getState();
+      if (s.replay) {
+        // The same keys move through the recording; the page's own time controls are off meanwhile.
+        const r = s.replay;
+        const atEnd = r.index >= r.frames.length - 1;
+        switch (e.key) {
+          case 'ArrowLeft': case ',': case '<': stepEvent(-1); break;
+          case 'ArrowRight': case '.': case '>': stepEvent(1); break;
+          case ' ': showFrame(atEnd && !r.playing ? 0 : r.index, { playing: !r.playing }); break;
+          case 'Home': showFrame(0, { playing: false }); break;
+          case 'End': showFrame(r.frames.length - 1, { playing: false }); break;
+          case 'Escape': showFrame(r.index, { playing: false }); s.set({ helpOpen: false, aboutOpen: false }); break;
+          case '?': s.set({ helpOpen: !s.helpOpen }); break;
+          default: return;
+        }
+        e.preventDefault();
+        return;
+      }
       const speed = (delta: number) => {
         const k = FRAME_SPEEDS.indexOf(s.frameMs);
         const next = Math.max(0, Math.min(FRAME_SPEEDS.length - 1, (k < 0 ? 2 : k) + delta));

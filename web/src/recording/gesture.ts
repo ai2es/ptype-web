@@ -122,6 +122,14 @@ export class GestureLog {
     return [Math.round(now - o.began), ...o.delta.map((d) => round(d, 3))];
   }
 
+  /**
+   * Something else is about to be written. A run of key presses that is still waiting for another press
+   * ends here, so that it comes before that event in the file, as it did on screen. A drag carries on.
+   */
+  settle(): void {
+    if (this.open?.meta.input === 'key') this.end();
+  }
+
   /** The handle was let go. Does nothing if no edit is open, so it is safe to call at any time. */
   end(): void {
     const o = this.open;
@@ -132,12 +140,13 @@ export class GestureLog {
     if (!o || !o.profile || !this.rec.active) return;
 
     // A run of key presses ended at its last press, not when the wait for another one ran out.
-    const now = o.meta.input === 'key' ? o.lastSample : this.clock.now();
+    const ended = this.clock.now();
+    const now = o.meta.input === 'key' ? o.lastSample : ended;
     const last = this.sample(o, now);
     const prev = o.path[o.path.length - 1];
     if (!prev || prev.slice(1).some((d, k) => d !== last[k + 1])) o.path.push(last);
 
-    const stamp: Stamp = this.rec.stamp();
+    const stamp: Stamp = this.rec.stamp(ended - now);
     const editId = ++this.rec.editId;
     const profile = o.profile;
     const names = o.meta.var === 'wind' ? (['u', 'v'] as const) : ([o.meta.var] as const);

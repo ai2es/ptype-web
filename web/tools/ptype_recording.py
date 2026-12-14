@@ -6,7 +6,7 @@ for every field). Units: deg C, m/s (earth-relative u and v), hPa, metres above 
     import ptype_recording as rec
 
     tables = rec.load_many("recordings/*.jsonl")   # dict of pandas DataFrames
-    tables["soundings"]    # one row per sounding opened: where, when, original probabilities
+    tables["soundings"]    # one row per sounding opened: where, when, why, original and final probabilities
     tables["edits"]        # one row per edit: variable, level, size, timing, change in probabilities
     tables["profiles"]     # one row per level per profile state (original and after each edit)
     tables["context"]      # time, layer, map and option changes
@@ -63,7 +63,7 @@ def replay(path_or_events) -> Iterator[dict]:
     plus what was on screen: ``time``, ``point``, ``map_view``, ``layers``, ``edit_option`` and
     ``sounding`` (None, or a dict with ``id``, ``cell``, ``heights``, ``p``, ``original`` and
     ``current`` profiles as dicts of arrays, ``original_prediction`` and ``prediction``).
-    States are independent copies, so they can be kept.
+    States are independent copies (arrays included), so they can be kept or changed.
     """
     events = path_or_events if isinstance(path_or_events, list) else read_events(path_or_events)
     state: dict = {}
@@ -112,7 +112,7 @@ def replay(path_or_events) -> Iterator[dict]:
         elif kind == "reset" and state["sounding"] is not None:
             s = state["sounding"]
             state["sounding"] = {**s, "current": s["original"], "prediction": s["original_prediction"]}
-        yield {"seq": ev["seq"], "ms": ev["ms"], "t": ev["t"], "type": kind, "label": describe(ev), "event": ev, **copy.copy(state)}
+        yield {"seq": ev["seq"], "ms": ev["ms"], "t": ev["t"], "type": kind, "label": describe(ev), "event": ev, **copy.deepcopy(state)}
 
 
 def describe(ev: dict) -> str:
@@ -128,7 +128,8 @@ def describe(ev: dict) -> str:
         return "sounding closed" if ev["point"] is None else f"clicked {ev['point']['lat']:.2f}, {ev['point']['lon']:.2f}"
     if kind == "sounding_load":
         where = ev["cell"] or ev["point"]
-        return f"sounding {ev['sounding_id']} at {where['lat']:.2f}, {where['lon']:.2f}"
+        why = f" ({ev['cause']})" if ev.get("cause") else ""
+        return f"sounding {ev['sounding_id']} at {where['lat']:.2f}, {where['lon']:.2f}{why}"
     if kind == "edit_option":
         return f"drag width {ev['editSigma']}, keep RH {'on' if ev['lockRh'] else 'off'}"
     if kind == "edit":
@@ -160,11 +161,33 @@ def _profile_rows(base: dict, heights, p, values: dict) -> list[dict]:
     ]
 
 
+def _differs(a: dict, b: dict) -> bool:
+    return any(not np.array_equal(a[v], b[v]) for v in VARS)
+
+
 def load(path) -> dict[str, pd.DataFrame]:
     """Tables for one recording: ``session``, ``soundings``, ``edits``, ``profiles``, ``context``.
 
     Every table has ``session_id``; ``ms`` is milliseconds since recording started and ``minutes``
-    the same in minutes. In ``edits``:
+    the same in minutes.
+
+    In ``soundings``:
+
+    * ``cause`` says why the sounding was loaded: ``click`` on the map; ``time`` (the forecaster
+      changed the run, hour or mode with the point open); ``play`` (the animation stopped on it,
+      or it was edited while the animation ran; soundings that only passed by during an animation
+      are not in the file); ``start`` (already open when Record was pressed); ``refresh``;
+    * ``p_*`` are the network's probabilities and uncertainty for the forecast profile;
+    * ``edited_before_recording`` is True when the profile had already been changed when Record
+      was pressed. Those changes are not in ``edits`` (how they were made was not recorded), but
+      the changed profile is in ``profiles`` (``state`` "before_recording") and ``start_*`` are
+      the probabilities for it;
+    * ``n_edits`` and ``n_resets`` count the recorded edits and Resets;
+    * ``final_*`` are the probabilities for the last profile on screen, and ``final_edited`` says
+      whether that profile differs from the forecast (False after a Reset with nothing after it);
+    * ``was_edited`` is True if the profile was changed at all, before or during the recording.
+
+    In ``edits``:
 
     * ``magnitude`` is the size of the change at the grabbed level (deg C, or m/s for wind);
     * ``d_t`` .. ``d_v`` its signed components;
@@ -173,14 +196,24 @@ def load(path) -> dict[str, pd.DataFrame]:
     * ``before_*``, ``after_*`` and ``change_*`` the probabilities and uncertainty around it;
     * ``n_in_sounding`` counts edits on the same sounding (1 for the first).
 
-    In ``profiles``, ``edit_id`` 0 is the original forecast profile and ``is_final`` marks the last
-    state of each sounding (after a Reset this is the original again).
+    In ``profiles``, ``state`` is "original" (the forecast), "before_recording", "edit" or
+    "reset"; ``edit_id`` is the edit's id, 0 for the forecast profile (original and reset) and -1
+    for "before_recording". ``is_final`` marks the last state of each sounding.
     """
     events = read_events(path)
     start = events[0]
     sid = start["session_id"]
     soundings, edits, profiles, context = [], [], [], []
     last_state_rows: dict[int, tuple[int, int]] = {}
+    # Per sounding: the last prediction, whether the last profile differs from the forecast, and the Resets.
+    final: dict[int, dict] = {}
+    previous: dict = {}
+
+    def add_profile(ev: dict, snd: dict, state_name: str, edit_id: int, values: dict) -> None:
+        row0 = len(profiles)
+        base = {"session_id": sid, "sounding_id": snd["id"], "edit_id": edit_id, "state": state_name, "seq": ev["seq"], "ms": ev["ms"]}
+        profiles.extend(_profile_rows(base, snd["heights"], snd["p"], values))
+        last_state_rows[snd["id"]] = (row0, len(profiles))
 
     for state in replay(events):
         ev = state["event"]
@@ -189,9 +222,11 @@ def load(path) -> dict[str, pd.DataFrame]:
         snd = state["sounding"]
         if kind == "sounding_load":
             init = pd.Timestamp(ev["init"]) if ev["init"] else pd.NaT
+            carried = ev.get("current")
             soundings.append({
                 **base,
                 "sounding_id": ev["sounding_id"],
+                "cause": ev.get("cause"),
                 "init": init,
                 "fhour": ev["fhour"],
                 "valid": pd.Timestamp(ev["valid"]) if ev["valid"] else pd.NaT,
@@ -202,11 +237,14 @@ def load(path) -> dict[str, pd.DataFrame]:
                 "lat": (ev["cell"] or ev["point"] or {}).get("lat", np.nan),
                 "zoom": (state["map_view"] or {}).get("zoom", np.nan),
                 **_probs("p_", ev),
+                "edited_before_recording": carried is not None,
+                **_probs("start_", carried or ev),
                 **_stats(ev),
             })
-            row0 = len(profiles)
-            profiles += _profile_rows({"session_id": sid, "sounding_id": ev["sounding_id"], "edit_id": 0, "seq": ev["seq"], "ms": ev["ms"]}, snd["heights"], snd["p"], snd["original"])
-            last_state_rows[ev["sounding_id"]] = (row0, len(profiles))
+            add_profile(ev, snd, "original", 0, snd["original"])
+            if carried is not None:
+                add_profile(ev, snd, "before_recording", -1, snd["current"])
+            final[ev["sounding_id"]] = {"prediction": snd["prediction"], "edited": carried is not None, "resets": 0}
             previous = {"profile": snd["current"], "prediction": snd["prediction"]}
         elif kind == "edit" and snd is not None:
             before, after, orig = previous["profile"], snd["current"], snd["original"]
@@ -234,15 +272,14 @@ def load(path) -> dict[str, pd.DataFrame]:
                 **_probs("after_", ev),
                 **_stats(ev),
             })
-            row0 = len(profiles)
-            profiles += _profile_rows({"session_id": sid, "sounding_id": ev["sounding_id"], "edit_id": ev["edit_id"], "seq": ev["seq"], "ms": ev["ms"]}, snd["heights"], snd["p"], after)
-            last_state_rows[ev["sounding_id"]] = (row0, len(profiles))
+            add_profile(ev, snd, "edit", ev["edit_id"], after)
+            final[snd["id"]].update(prediction=snd["prediction"], edited=_differs(after, orig))
             previous = {"profile": after, "prediction": snd["prediction"]}
         elif kind == "reset" and snd is not None:
             previous = {"profile": snd["current"], "prediction": snd["prediction"]}
-            row0 = len(profiles)
-            profiles += _profile_rows({"session_id": sid, "sounding_id": ev["sounding_id"], "edit_id": 0, "seq": ev["seq"], "ms": ev["ms"]}, snd["heights"], snd["p"], snd["original"])
-            last_state_rows[ev["sounding_id"]] = (row0, len(profiles))
+            add_profile(ev, snd, "reset", 0, snd["original"])
+            final[snd["id"]].update(prediction=snd["prediction"], edited=False)
+            final[snd["id"]]["resets"] += 1
             context.append({**base, "type": kind, "detail": describe(ev), "sounding_id": ev["sounding_id"]})
         elif kind in ("time", "layers", "map_view", "point", "edit_option"):
             row = {**base, "type": kind, "detail": describe(ev)}
@@ -286,6 +323,11 @@ def load(path) -> dict[str, pd.DataFrame]:
     if len(soundings_df):
         n = edits_df.groupby("sounding_id").size() if len(edits_df) else pd.Series(dtype=int)
         soundings_df["n_edits"] = soundings_df["sounding_id"].map(n).fillna(0).astype(int)
+        soundings_df["n_resets"] = [final[i]["resets"] for i in soundings_df["sounding_id"]]
+        ends = pd.DataFrame([_probs("final_", final[i]["prediction"]) for i in soundings_df["sounding_id"]])
+        soundings_df = pd.concat([soundings_df, ends], axis=1)
+        soundings_df["final_edited"] = [final[i]["edited"] for i in soundings_df["sounding_id"]]
+        soundings_df["was_edited"] = soundings_df["edited_before_recording"] | (soundings_df["n_edits"] > 0)
     return {"session": session, "soundings": soundings_df, "edits": edits_df, "profiles": profiles_df, "context": pd.DataFrame(context)}
 
 
@@ -313,41 +355,59 @@ def to_parquet(tables: dict[str, pd.DataFrame], directory) -> None:
 def summarize(tables: dict[str, pd.DataFrame], time_bin_min: float = 5.0) -> dict[str, pd.DataFrame]:
     """Summary tables across every session in ``tables``.
 
-    * ``sessions``: per session, how many soundings were opened and edited and how many edits were made.
-    * ``edited_soundings``: where and when the edited soundings were, with their original probabilities
-      and uncertainty and the net change after the last edit.
+    * ``sessions``: per session, how many soundings were opened (``n_soundings``; ``n_clicked``
+      of them by a click on the map, the rest by changing the time with a point open), how many
+      were edited (including those already edited when Record was pressed), and the number of
+      recorded edits and Resets.
+    * ``edited_soundings``: where and when the edited soundings were, with their original
+      probabilities and uncertainty and the net change to the last profile on screen
+      (``net_change_*``, zero when the forecaster ended on a Reset; ``final_edited`` says which).
     * ``by_variable``: how often temperature, dewpoint and wind were edited, and how far.
     * ``by_height``: the same by the height of the level that was grabbed.
-    * ``profile_change``: mean and largest absolute departure of the final profile from the original
-      forecast at each height (this includes levels moved by the spread of an edit or by Keep RH).
+    * ``profile_change``: mean and largest absolute departure of the last profile from the original
+      forecast at each height, over the edited soundings (this includes levels moved by the spread
+      of an edit or by Keep RH, changes made before Record was pressed, and zeros for soundings
+      that ended on a Reset).
     * ``time_trend``: edits per ``time_bin_min`` minutes into the session, and their mean size.
     * ``trend_slope``: per session and variable, the slope of edit size against minutes into the
       session (positive: edits got larger).
+
+    The last four are missing when no edits were recorded.
     """
     sessions, soundings, edits, profiles = (tables[k] for k in ("session", "soundings", "edits", "profiles"))
     out: dict[str, pd.DataFrame] = {}
+    keys = ["session_id", "sounding_id"]
 
     per = sessions[["session_id", "duration_min"]].set_index("session_id")
     if len(soundings):
         g = soundings.groupby("session_id")
         per["n_soundings"] = g.size()
-        per["n_soundings_edited"] = g["n_edits"].apply(lambda n: int((n > 0).sum()))
+        per["n_clicked"] = g["cause"].apply(lambda c: int((c == "click").sum()))
+        per["n_soundings_edited"] = g["was_edited"].sum().astype(int)
+        per["n_edited_before_recording"] = g["edited_before_recording"].sum().astype(int)
+        per["n_resets"] = g["n_resets"].sum()
     if len(edits):
         per["n_edits"] = edits.groupby("session_id").size()
         for v in ("t", "td", "wind"):
             per[f"n_{v}"] = edits[edits["var"] == v].groupby("session_id").size()
     out["sessions"] = per.fillna(0).reset_index()
 
+    if len(soundings) and soundings["was_edited"].any():
+        es = soundings[soundings["was_edited"]].copy()
+        for c in CLASSES + ["uncertainty"]:
+            es[f"net_change_{c}"] = es[f"final_{c}"] - es[f"p_{c}"]
+        out["edited_soundings"] = es.reset_index(drop=True)
+
+        final = profiles[profiles["is_final"]].set_index(keys + ["level"])
+        orig = profiles[profiles["state"] == "original"].set_index(keys + ["level"])
+        diff = (final[VARS] - orig.loc[final.index, VARS]).abs()
+        diff = diff[diff.index.droplevel("level").isin(pd.MultiIndex.from_frame(es[keys]))]
+        diff["height_m"] = final.loc[diff.index, "height_m"]
+        long = diff.melt(id_vars="height_m", var_name="var", value_name="abs_change")
+        out["profile_change"] = long.groupby(["var", "height_m"])["abs_change"].agg(mean="mean", max="max").reset_index()
+
     if not len(edits):
         return out
-
-    keys = ["session_id", "sounding_id"]
-    last = edits.sort_values("seq").groupby(keys).tail(1).set_index(keys)
-    es = soundings[soundings["n_edits"] > 0].set_index(keys).copy()
-    for c in CLASSES + ["uncertainty"]:
-        es[f"final_{c}"] = last[f"after_{c}"]
-        es[f"net_change_{c}"] = es[f"final_{c}"] - es[f"p_{c}"]
-    out["edited_soundings"] = es.reset_index()
 
     def size_table(group_cols):
         g = edits.groupby(group_cols)["magnitude"]
@@ -357,15 +417,6 @@ def summarize(tables: dict[str, pd.DataFrame], time_bin_min: float = 5.0) -> dic
 
     out["by_variable"] = size_table(["var"])
     out["by_height"] = size_table(["var", "height_m"])
-
-    final = profiles[profiles["is_final"]].set_index(keys + ["level"])
-    orig = profiles[profiles["edit_id"] == 0].drop_duplicates(keys + ["level"]).set_index(keys + ["level"])
-    edited_keys = pd.MultiIndex.from_frame(edits[keys].drop_duplicates())
-    diff = (final[VARS] - orig.loc[final.index, VARS]).abs()
-    diff = diff[diff.index.droplevel("level").isin(edited_keys)]
-    diff["height_m"] = final.loc[diff.index, "height_m"]
-    long = diff.melt(id_vars="height_m", var_name="var", value_name="abs_change")
-    out["profile_change"] = long.groupby(["var", "height_m"])["abs_change"].agg(mean="mean", max="max").reset_index()
 
     binned = edits.assign(minute_bin=(edits["minutes"] // time_bin_min) * time_bin_min)
     out["time_trend"] = binned.groupby(["minute_bin", "var"])["magnitude"].agg(n="size", mean="mean").reset_index()

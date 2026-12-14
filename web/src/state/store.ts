@@ -41,6 +41,8 @@ export interface SoundingState {
   originalPrediction?: Prediction;
   prediction?: Prediction;
   modelError?: string;
+  /** What the profile was loaded for (run, hour, point, data version); see sounding/controller.ts. */
+  loadedFor?: string;
 }
 
 /** A recording being played back (recording/replayControl.ts). While set, the app shows the recording, not live data. */

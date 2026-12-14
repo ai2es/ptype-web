@@ -75,6 +75,14 @@ export interface PredictionFields {
   uncertainty: number | null;
 }
 
+/**
+ * Why a sounding was loaded: `click` on the map; `time`, the forecaster changed the run, hour or mode with
+ * the point open; `play`, the animation brought it (only the sounding the animation stopped on, or one
+ * edited while it ran, is written); `start`, it was already open when recording began; `refresh`, the
+ * data for the run changed.
+ */
+export type SoundingCause = 'click' | 'time' | 'play' | 'start' | 'refresh';
+
 export type EditSource = 'skewt' | 'hodograph';
 export type EditVar = 't' | 'td' | 'wind';
 
@@ -100,6 +108,7 @@ export type EventBody =
   | ({
       type: 'sounding_load';
       sounding_id: number;
+      cause: SoundingCause;
       init: string | null;
       fhour: number;
       valid: string | null;
@@ -109,7 +118,10 @@ export type EventBody =
       cell: LonLat | null;
       profile: FullProfile;
       stats: SoundingStats;
-      /** Present only when recording started on a sounding that was already edited. */
+      /**
+       * Present only when recording started on a sounding that was already edited: the profile on screen at
+       * that moment and the network's answer for it. How it got there was not recorded.
+       */
       current?: { after: ProfileVars } & PredictionFields;
     } & PredictionFields)
   | ({ type: 'edit_option' } & EditOptionFields)

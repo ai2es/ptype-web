@@ -23,6 +23,8 @@ export function SoundingPanel() {
   const set = useApp((s) => s.set);
   const setPoint = useApp((s) => s.setPoint);
   const point = useApp((s) => s.point);
+  // A recording being played back: the panel shows it and cannot be changed.
+  const replaying = useApp((s) => !!s.replay);
   const panel = useRef<HTMLElement>(null);
   const lastPoint = useRef(point);
 
@@ -60,7 +62,7 @@ export function SoundingPanel() {
         {sounding.status !== 'idle' && (
           <div className="panel-actions">
             <button type="button" className="btn btn-ghost small only-narrow" onClick={backToMap}>Back to map</button>
-            <button type="button" className="btn btn-ghost small" onClick={() => setPoint(null)}>Close</button>
+            <button type="button" className="btn btn-ghost small" disabled={replaying} onClick={() => setPoint(null)}>Close</button>
           </div>
         )}
       </div>
@@ -73,7 +75,7 @@ export function SoundingPanel() {
 
       {current && original && (
         <>
-          <div className={`edit-bar${modified ? ' is-modified' : ''}`}>
+          <div className={`edit-bar${modified ? ' is-modified' : ''}`} inert={replaying}>
             <span className="edit-state">{modified ? 'Modified' : 'Forecast'}</span>
             <label title="How many neighbouring levels move with the point you drag">
               Drag

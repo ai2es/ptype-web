@@ -110,6 +110,8 @@ export function MapView() {
       }
     });
     map.on('click', (e) => {
+      // The marker belongs to the recording while one is played back.
+      if (useApp.getState().replay) return;
       // A click on another copy of the world has a longitude past ±180; a link would drop it.
       const p = e.lngLat.wrap();
       useApp.getState().setPoint({ lon: p.lng, lat: p.lat });

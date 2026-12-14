@@ -4,7 +4,7 @@ import type { Prediction } from '../model/evidential';
 import { editThermo, editWind, type Profile } from '../sounding/profile';
 import type { EventOf, RecEvent } from './events';
 import { GestureLog, KEY_IDLE_MS, predictionFields, profileVars, statsFields } from './gesture';
-import { Recorder, STORAGE_KEY, clearSavedRecording, parseJsonl, savedRecording, type Clock } from './recorder';
+import { KEEP_RECORDINGS, Recorder, STORAGE_PREFIX, parseJsonl, pruneSaved, removeSaved, savedRecordings, type Clock, type Store } from './recorder';
 import { applyEvent, buildFrames, initialState, partialEdit } from './replay';
 
 /** A made-up recording, also read by tools/test_ptype_recording.py. Rewrite it with WRITE_FIXTURE=1. */
@@ -77,6 +77,7 @@ async function session() {
   rec.log({
     type: 'sounding_load',
     sounding_id: rec.soundingId,
+    cause: 'click',
     init: START.time.init,
     fhour: 6,
     valid: START.time.valid,
@@ -211,19 +212,105 @@ describe('recorder', () => {
     expect(() => parseJsonl('not json\n')).toThrow(/Line 1/);
   });
 
-  it('backs an unfinished recording up and hands it back after a reload', () => {
+  /** Browser storage that holds at most `room` characters, like a full localStorage. */
+  function fakeStore(room = Infinity): Store & { items: Map<string, string> } {
     const items = new Map<string, string>();
-    const store = { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v), removeItem: (k: string) => void items.delete(k) };
+    return {
+      items,
+      get length() {
+        return items.size;
+      },
+      key: (k: number) => [...items.keys()][k] ?? null,
+      getItem: (k: string) => items.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        const others = [...items].filter(([key]) => key !== k).reduce((n, [, value]) => n + value.length, 0);
+        if (others + v.length > room) throw new Error('QuotaExceededError');
+        items.set(k, v);
+      },
+      removeItem: (k: string) => void items.delete(k),
+    };
+  }
+
+  it('backs an unfinished recording up and hands it back after a reload', () => {
+    const store = fakeStore();
     const rec = new Recorder(fakeClock());
-    expect(savedRecording(store)).toBeNull();
+    expect(savedRecordings(store)).toEqual([]);
     rec.start(START, 'abc123');
     rec.log({ type: 'point', point: { lon: -100, lat: 40 } });
     rec.persist(store);
-    const saved = savedRecording(store);
-    expect(saved?.filename).toBe(rec.filename);
-    expect(parseJsonl(saved!.jsonl).map((e) => e.type)).toEqual(['session_start', 'point']);
-    clearSavedRecording(store);
-    expect(items.has(STORAGE_KEY)).toBe(false);
+    const [saved] = savedRecordings(store);
+    expect(saved).toMatchObject({ filename: rec.filename, complete: false });
+    expect(parseJsonl(saved.jsonl).map((e) => e.type)).toEqual(['session_start', 'point']);
+    // Stopping marks it finished; it stays until it is removed by name.
+    rec.stop();
+    rec.persist(store);
+    expect(savedRecordings(store)).toMatchObject([{ filename: rec.filename, complete: true }]);
+    expect(parseJsonl(savedRecordings(store)[0].jsonl).at(-1)!.type).toBe('session_stop');
+    removeSaved(store, rec.filename);
+    expect(store.items.size).toBe(0);
+  });
+
+  it('keeps earlier recordings when another starts, dropping only the oldest', () => {
+    const store = fakeStore();
+    const clock = fakeClock();
+    const names: string[] = [];
+    for (let k = 0; k < KEEP_RECORDINGS + 2; k++) {
+      const rec = new Recorder(clock);
+      pruneSaved(store);
+      rec.start(START, `id000${k}`);
+      rec.persist(store);
+      // A crash here, before the first timed backup, loses neither this recording nor the one before.
+      expect(savedRecordings(store)[0].filename).toBe(rec.filename);
+      if (k > 0) expect(savedRecordings(store)[1].filename).toBe(names[k - 1]);
+      rec.stop();
+      rec.persist(store);
+      names.push(rec.filename);
+      clock.advance(60_000);
+    }
+    expect(savedRecordings(store).map((f) => f.filename)).toEqual(names.slice(-KEEP_RECORDINGS).reverse());
+    expect([...store.items.keys()].every((k) => k.startsWith(STORAGE_PREFIX))).toBe(true);
+  });
+
+  it('makes room when storage is full, and says so when it cannot', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const first = new Recorder(fakeClock());
+    first.start(START, 'older1');
+    first.stop();
+    const size = JSON.stringify(first.file()).length;
+    const store = fakeStore(size + 400);
+    first.persist(store);
+
+    const clock = fakeClock();
+    clock.advance(60_000);
+    const rec = new Recorder(clock);
+    let told = 0;
+    rec.onChange = () => told++;
+    rec.start(START, 'newer2');
+    for (let k = 0; k < 4; k++) rec.log({ type: 'map_view', lon: -94 - k, lat: 39, zoom: 6 });
+    rec.persist(store);
+    // The older recording went to make room for the one being made.
+    expect(rec.backupFailed).toBe(false);
+    expect(savedRecordings(store).map((f) => f.filename)).toEqual([rec.filename]);
+
+    // Nothing left to drop: the backup stops, the recorder says so once, and the events stay in memory.
+    for (let k = 0; k < 40; k++) rec.log({ type: 'map_view', lon: -94 - k, lat: 39, zoom: 6 });
+    told = 0;
+    rec.persist(store);
+    rec.persist(store);
+    expect(rec.backupFailed).toBe(true);
+    expect(told).toBe(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(rec.count).toBe(45);
+    expect(parseJsonl(savedRecordings(store)[0].jsonl)).toHaveLength(5);
+    warn.mockRestore();
+  });
+
+  it('fills in an event whose details arrive later', () => {
+    const rec = new Recorder(fakeClock());
+    rec.start(START, 'abc123');
+    const seq = rec.log({ type: 'point', point: null });
+    rec.amend(seq, { point: { lon: -100, lat: 40 } });
+    expect(rec.sorted()[1]).toMatchObject({ seq, type: 'point', point: { lon: -100, lat: 40 } });
   });
 });
 
@@ -259,6 +346,7 @@ describe('replay', () => {
     const frames = buildFrames(events);
     expect(frames.filter((f) => f.final)).toHaveLength(events.length);
     for (let k = 1; k < frames.length; k++) expect(frames[k].event).toBeGreaterThanOrEqual(frames[k - 1].event);
+    for (let k = 1; k < frames.length; k++) expect(frames[k].ms).toBeGreaterThanOrEqual(frames[k - 1].ms);
     const firstEdit = events.findIndex((e) => e.type === 'edit');
     const drag = frames.filter((f) => f.event === firstEdit);
     expect(drag.length).toBeGreaterThan(2);
@@ -270,6 +358,44 @@ describe('replay', () => {
     // Reset puts the original back.
     const reset = frames.find((f) => f.final && events[f.event].type === 'reset')!;
     expect(reset.state.sounding!.current).toBe(reset.state.sounding!.original);
+  });
+
+  it('puts something done while a handle was held in the middle of the drag', async () => {
+    const clock = fakeClock();
+    const rec = new Recorder(clock);
+    const gestures = new GestureLog(rec, clock);
+    rec.start(START, 'abc123');
+    rec.soundingId++;
+    rec.log({
+      type: 'sounding_load', sounding_id: 1, cause: 'click', init: START.time.init, fhour: 6, valid: START.time.valid, point: null, cell: null,
+      profile: { heights, p: profile.p, ...profileVars(profile) }, ...predictionFields(fakePredict(profile)), stats: statsFields(profile.t, heights),
+    });
+    clock.advance(1000);
+    gestures.begin({ source: 'skewt', var: 't', input: 'drag', level: 6 }, profile, { sigma: 0, lockRh: false });
+    let last = profile;
+    for (let k = 1; k <= 6; k++) {
+      clock.advance(100);
+      last = editThermo(profile, 't', 6, k, { sigma: 0, lockRh: false });
+      gestures.move(last, [k], Promise.resolve(fakePredict(last)));
+      // Half-way through, the uncertainty contours are switched on from the keyboard.
+      if (k === 3) {
+        clock.advance(20);
+        rec.log({ type: 'layers', changed: ['showUncertainty'], ...START.layers, showUncertainty: true });
+      }
+    }
+    gestures.end();
+    await Promise.resolve();
+    rec.stop();
+
+    const events = rec.sorted();
+    // In the file the toggle comes first: the edit is written where the handle was let go.
+    expect(events.map((e) => e.type)).toEqual(['session_start', 'sounding_load', 'layers', 'edit', 'session_stop']);
+    const frames = buildFrames(events);
+    for (let k = 1; k < frames.length; k++) expect(frames[k].ms).toBeGreaterThanOrEqual(frames[k - 1].ms);
+    const seen = frames.map((f) => [f.state.layers.showUncertainty, f.state.sounding?.current.t[6] ?? null]);
+    const t = profile.t[6];
+    expect(seen).toEqual([[false, null], [false, t], [false, t + 1], [false, t + 2], [false, t + 3], [true, t + 3], [true, t + 4], [true, t + 5], [true, t + 6], [true, t + 6]]);
+    expect(frames.filter((f) => f.final).map((f) => f.event)).toEqual([0, 1, 2, 3, 4]);
   });
 
   it('matches the fixture that the Python tools are tested with', async () => {

@@ -12,13 +12,21 @@ export interface Clock {
 
 const systemClock: Clock = { now: () => performance.now(), wall: () => new Date() };
 
-/** Where an unfinished recording is kept so that a reload or a crash does not lose it. */
-export const STORAGE_KEY = 'ptype-recording';
-type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+/**
+ * Recordings are kept in the browser's storage, one entry each under this prefix, so that a reload, a crash
+ * or a download that did not arrive does not lose one. Nothing removes an entry except the person
+ * (the Recordings list) or a newer recording needing the room.
+ */
+export const STORAGE_PREFIX = 'ptype-recording:';
+/** How many recordings are kept; the oldest goes when another starts. */
+export const KEEP_RECORDINGS = 4;
+export type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 
 export interface SavedRecording {
   filename: string;
   jsonl: string;
+  /** False for a recording whose page went away before Stop was pressed. */
+  complete: boolean;
 }
 
 function randomId(): string {
@@ -39,10 +47,13 @@ export class Recorder {
   /** Called after every change, for the user interface. */
   onChange: (() => void) | null = null;
 
+  /** True when the last backup could not be written (storage full or switched off). */
+  backupFailed = false;
+
   private events: RecEvent[] = [];
   private seq = 0;
   private t0 = 0;
-  private saved = 0;
+  private dirty = false;
 
   constructor(private clock: Clock = systemClock) {}
 
@@ -54,7 +65,8 @@ export class Recorder {
     const started = this.clock.wall();
     this.events = [];
     this.seq = 0;
-    this.saved = 0;
+    this.dirty = false;
+    this.backupFailed = false;
     this.soundingId = 0;
     this.editId = 0;
     this.t0 = this.clock.now();
@@ -65,15 +77,30 @@ export class Recorder {
     this.log({ type: 'session_start', schema_version: SCHEMA_VERSION, session_id: id, ...fields });
   }
 
-  /** The place in the sequence for something happening now, for an event whose details arrive later. */
-  stamp(): Stamp {
-    return { seq: this.seq++, t: this.clock.wall().toISOString(), ms: Math.round(this.clock.now() - this.t0) };
+  /**
+   * The place in the sequence for something happening now, for an event whose details arrive later.
+   * `agoMs` puts the time back, for something that is only now known to have finished that long ago.
+   */
+  stamp(agoMs = 0): Stamp {
+    return { seq: this.seq++, t: new Date(this.clock.wall().getTime() - agoMs).toISOString(), ms: Math.round(this.clock.now() - this.t0 - agoMs) };
   }
 
-  log(body: EventBody, stamp?: Stamp): void {
-    if (!this.active) return;
-    this.events.push({ ...(stamp ?? this.stamp()), ...body } as RecEvent);
+  /** Returns the event's place in the sequence, for `amend`. */
+  log(body: EventBody, stamp?: Stamp): number {
+    if (!this.active) return -1;
+    const at = stamp ?? this.stamp();
+    this.events.push({ ...at, ...body } as RecEvent);
+    this.dirty = true;
     this.onChange?.();
+    return at.seq;
+  }
+
+  /** Fill in fields of an event already written, when they were not known at the time. */
+  amend(seq: number, fields: Partial<EventBody>): void {
+    const k = this.events.findIndex((e) => e.seq === seq);
+    if (!this.active || k < 0) return;
+    this.events[k] = { ...this.events[k], ...fields } as RecEvent;
+    this.dirty = true;
   }
 
   stop(): void {
@@ -94,36 +121,81 @@ export class Recorder {
     return this.sorted().map((e) => JSON.stringify(e)).join('\n') + '\n';
   }
 
-  /** Copy the session so far to `store` if it has grown since the last call. */
+  /** This session as it is kept in the browser's storage. */
+  file(): SavedRecording {
+    return { filename: this.filename, jsonl: this.toJsonl(), complete: !this.active };
+  }
+
+  /**
+   * Copy the session so far to `store` if it has changed since the last call. When the storage is full the
+   * oldest other recordings are dropped to make room; if that is not enough, `backupFailed` is set so the
+   * page can say so, and the recording in memory is unaffected.
+   */
   persist(store: Store): void {
-    if (this.events.length === this.saved) return;
+    if (!this.dirty || !this.filename) return;
+    const key = STORAGE_PREFIX + this.filename;
+    const value = JSON.stringify(this.file());
+    const failedBefore = this.backupFailed;
+    for (;;) {
+      try {
+        store.setItem(key, value);
+        this.dirty = false;
+        this.backupFailed = false;
+        break;
+      } catch (err) {
+        const oldest = storedKeys(store).find((k) => k !== key);
+        if (oldest === undefined) {
+          this.backupFailed = true;
+          if (!failedBefore) console.warn('Recording could not be backed up:', err);
+          break;
+        }
+        removeSaved(store, oldest.slice(STORAGE_PREFIX.length));
+      }
+    }
+    if (this.backupFailed !== failedBefore) this.onChange?.();
+  }
+}
+
+/** Storage keys of the recordings kept, oldest first (the file name begins with the UTC start time). */
+function storedKeys(store: Store): string[] {
+  const keys: string[] = [];
+  try {
+    for (let k = 0; k < store.length; k++) {
+      const key = store.key(k);
+      if (key?.startsWith(STORAGE_PREFIX)) keys.push(key);
+    }
+  } catch {
+    // storage switched off
+  }
+  return keys.sort();
+}
+
+/** The recordings kept in the browser, newest first. */
+export function savedRecordings(store: Store): SavedRecording[] {
+  const out: SavedRecording[] = [];
+  for (const key of storedKeys(store).reverse()) {
     try {
-      store.setItem(STORAGE_KEY, JSON.stringify({ filename: this.filename, jsonl: this.toJsonl() } satisfies SavedRecording));
-      this.saved = this.events.length;
-    } catch (err) {
-      // Storage full or switched off: the recording in memory is unaffected.
-      console.warn('Recording could not be backed up:', err);
+      const saved = JSON.parse(store.getItem(key) ?? 'null') as SavedRecording | null;
+      if (saved && typeof saved.filename === 'string' && typeof saved.jsonl === 'string') out.push({ ...saved, complete: saved.complete === true });
+    } catch {
+      // not one of ours
     }
   }
+  return out;
 }
 
-/** A recording left behind by a page that closed before it was saved. */
-export function savedRecording(store: Store): SavedRecording | null {
+export function removeSaved(store: Store, filename: string): void {
   try {
-    const raw = store.getItem(STORAGE_KEY);
-    const saved = raw ? (JSON.parse(raw) as SavedRecording) : null;
-    return saved && typeof saved.filename === 'string' && typeof saved.jsonl === 'string' ? saved : null;
+    store.removeItem(STORAGE_PREFIX + filename);
   } catch {
-    return null;
+    // nothing to remove
   }
 }
 
-export function clearSavedRecording(store: Store): void {
-  try {
-    store.removeItem(STORAGE_KEY);
-  } catch {
-    // nothing to clear
-  }
+/** Make room for a new recording: all but the newest `keep` go. */
+export function pruneSaved(store: Store, keep: number = KEEP_RECORDINGS - 1): void {
+  const keys = storedKeys(store);
+  for (const key of keys.slice(0, Math.max(0, keys.length - keep))) removeSaved(store, key.slice(STORAGE_PREFIX.length));
 }
 
 /** Read a recording file. Throws if it is not one, or is from a newer version of the format. */

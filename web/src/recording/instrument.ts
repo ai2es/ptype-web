@@ -7,7 +7,7 @@ import type { Profile } from '../sounding/profile';
 import { profilesEqual } from '../sounding/profile';
 import { useApp, type AppState } from '../state/store';
 import { validIso } from '../time/trend';
-import { CLASSES, type EditOptionFields, type FullProfile, type LayerFields, type MapViewFields, type TimeFields } from './events';
+import { CLASSES, type EditOptionFields, type FullProfile, type LayerFields, type LonLat, type MapViewFields, type SoundingCause, type TimeFields } from './events';
 import { GestureLog, predictionFields, profileVars, statsFields } from './gesture';
 import { recorder } from './recorder';
 
@@ -63,8 +63,14 @@ function fullProfile(p: Profile): FullProfile {
   return { heights: [...p.heights], p: p.p.map(r1), ...profileVars(p), ...(p.gridAngle === undefined ? {} : { gridAngle: p.gridAngle }) };
 }
 
+const roundPoint = (p: LonLat | null): LonLat | null => p && { lon: Number(p.lon.toFixed(4)), lat: Number(p.lat.toFixed(4)) };
+
 /** The original profile of the sounding already written to the file. */
 let logged: Profile | undefined;
+/** Why the next sounding to arrive was loaded. */
+let cause: SoundingCause = 'start';
+/** A sounding written before the network had answered for it: its line is completed when the answer comes. */
+let awaiting: { seq: number; original: Profile } | null = null;
 
 function logSounding(s: AppState): void {
   const so = s.sounding;
@@ -73,19 +79,22 @@ function logSounding(s: AppState): void {
   gestures.end();
   recorder.soundingId++;
   const edited = so.current && !profilesEqual(so.current, so.original);
-  recorder.log({
+  const seq = recorder.log({
     type: 'sounding_load',
     sounding_id: recorder.soundingId,
+    cause,
     init: s.init,
     fhour: s.fhour,
     valid: s.init ? validIso(s.init, s.fhour) : null,
-    point: s.point && { lon: Number(s.point.lon.toFixed(4)), lat: Number(s.point.lat.toFixed(4)) },
-    cell: so.cell ? { lon: Number(so.cell.lon.toFixed(4)), lat: Number(so.cell.lat.toFixed(4)) } : null,
+    point: roundPoint(s.point),
+    cell: roundPoint(so.cell ?? null),
     profile: fullProfile(so.original),
     ...predictionFields(so.originalPrediction),
     stats: statsFields(so.original.t, so.original.heights),
     ...(edited && so.current ? { current: { after: profileVars(so.current), ...predictionFields(so.prediction) } } : {}),
   });
+  awaiting = so.originalPrediction || so.modelError ? null : { seq, original: so.original };
+  cause = 'refresh';
 }
 
 /**
@@ -101,13 +110,15 @@ export function startRecording(): void {
   const s = useApp.getState();
   if (recorder.active || s.replay) return;
   logged = undefined;
+  awaiting = null;
+  cause = 'start';
   recorder.start({
     app_version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev',
     classes: CLASSES,
     viewport: { width: window.innerWidth, height: window.innerHeight },
     user_agent: navigator.userAgent,
     time: timeFields(s),
-    point: s.point,
+    point: roundPoint(s.point),
     map_view: currentMapView(),
     layers: layerFields(s),
     edit_option: editOption(s),
@@ -127,20 +138,37 @@ export function attachRecorder(): void {
   attached = true;
   useApp.subscribe((s, prev) => {
     if (!recorder.active || s.replay) return;
-    if (s.init !== prev.init || s.fhour !== prev.fhour || s.mode !== prev.mode) {
-      recorder.log({ type: 'time', cause: s.playing ? 'play' : 'user', ...timeFields(s) });
-    }
-    if (s.mapView !== prev.mapView && s.mapView) recorder.log({ type: 'map_view', ...roundView(s.mapView) });
+    const timeChanged = s.init !== prev.init || s.fhour !== prev.fhour || s.mode !== prev.mode;
+    const viewChanged = s.mapView !== prev.mapView && !!s.mapView;
     const changed = LAYER_KEYS.filter((k) => s[k] !== prev[k]);
-    if (changed.length > 0) recorder.log({ type: 'layers', changed, ...layerFields(s) });
-    if (s.point !== prev.point) {
-      gestures.end();
-      recorder.log({ type: 'point', point: s.point && { lon: Number(s.point.lon.toFixed(4)), lat: Number(s.point.lat.toFixed(4)) } });
+    const pointChanged = s.point !== prev.point;
+    const optionChanged = s.editSigma !== prev.editSigma || s.lockRh !== prev.lockRh;
+    // Arrow-key nudges still waiting for another press are written first: they came first.
+    if (timeChanged || viewChanged || changed.length > 0 || pointChanged || optionChanged) gestures.settle();
+
+    if (timeChanged) {
+      recorder.log({ type: 'time', cause: s.playing ? 'play' : 'user', ...timeFields(s) });
+      cause = s.playing ? 'play' : 'time';
     }
-    if (s.editSigma !== prev.editSigma || s.lockRh !== prev.lockRh) recorder.log({ type: 'edit_option', ...editOption(s) });
+    if (viewChanged && s.mapView) recorder.log({ type: 'map_view', ...roundView(s.mapView) });
+    if (changed.length > 0) recorder.log({ type: 'layers', changed, ...layerFields(s) });
+    if (pointChanged) {
+      gestures.end();
+      recorder.log({ type: 'point', point: roundPoint(s.point) });
+      cause = 'click';
+    }
+    if (optionChanged) recorder.log({ type: 'edit_option', ...editOption(s) });
+
     const so = s.sounding;
-    // Written once the network has answered, so the original probabilities are on the same line.
-    if (so.original && so.original !== logged && (so.originalPrediction || so.modelError)) logSounding(s);
+    if (awaiting && so.original === awaiting.original && (so.originalPrediction || so.modelError)) {
+      // The sounding was written when a handle was grabbed, before the network had answered for it.
+      recorder.amend(awaiting.seq, predictionFields(so.originalPrediction));
+      awaiting = null;
+    }
+    // Written once the network has answered, so the original probabilities are on the same line. While the
+    // animation runs the soundings passing by are not written (the `time` events say what was shown); the
+    // one it stops on is, as is one that is edited meanwhile (ensureSoundingLogged).
+    if (so.original && so.original !== logged && (so.originalPrediction || so.modelError) && !s.playing) logSounding(s);
   });
 }
 

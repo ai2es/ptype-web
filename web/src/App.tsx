@@ -26,11 +26,15 @@ export function App() {
   useKeyboardShortcuts();
   useSoundingLoader();
   const manifestError = useApp((s) => s.manifestError);
+  // While a recording is played back the page shows the recording: its own controls are switched off.
+  const replaying = useApp((s) => !!s.replay);
 
   return (
     <div className="app">
       <Header />
-      <TimeBar />
+      <div className="replay-lock" inert={replaying}>
+        <TimeBar />
+      </div>
       <ReplayBar />
       {manifestError && (
         <div className="banner" role="status">
@@ -40,7 +44,9 @@ export function App() {
       <main className="main">
         <div className="map-area">
           <MapView />
-          <LayerMenu />
+          <div className="replay-lock" inert={replaying}>
+            <LayerMenu />
+          </div>
           <Legend />
         </div>
         <SoundingPanel />

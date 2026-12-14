@@ -131,23 +131,46 @@ export function describe(ev: RecEvent): string {
   }
 }
 
-/** Every state the session went through, with the in-between positions of each drag. */
+/**
+ * Every state the session went through, with the in-between positions of each drag, in the order they
+ * were on screen. An edit is written where its handle was let go, so something done while the handle was
+ * held (a layer switched from the keyboard, say) comes before it in the file but in the middle of its
+ * path in time; the frames are put in time order here.
+ */
 export function buildFrames(events: RecEvent[]): ReplayFrame[] {
   const first = events[0];
   if (!first || first.type !== 'session_start') return [];
+
+  /** One frame to make: event `event` itself, or with `d` a position part-way through that edit. */
+  const steps: { ms: number; event: number; d?: number[] }[] = [];
+  // Nothing of an edit can come before the sounding, the Reset or the edit that preceded it.
+  let floor = 0;
+  events.forEach((ev, k) => {
+    if (ev.type === 'edit') {
+      const began = ev.ms - ev.duration_ms;
+      for (const [ms, ...d] of ev.path.slice(0, -1)) steps.push({ ms: Math.min(ev.ms, Math.max(floor, began + ms)), event: k, d });
+    }
+    steps.push({ ms: ev.ms, event: k });
+    if (ev.type !== 'time' && ev.type !== 'map_view' && ev.type !== 'layers' && ev.type !== 'edit_option') floor = ev.ms;
+  });
+  // Array.prototype.sort is stable: steps at the same millisecond keep the order of the file.
+  steps.sort((a, b) => a.ms - b.ms);
+
   const frames: ReplayFrame[] = [];
   let state = initialState(first);
-  events.forEach((ev, k) => {
-    const label = describe(ev);
-    if (ev.type === 'edit' && state.sounding) {
-      const before = state.sounding;
-      const began = ev.ms - ev.duration_ms;
-      for (const [ms, ...d] of ev.path.slice(0, -1)) {
-        frames.push({ ms: began + ms, event: k, final: false, label, state: { ...state, sounding: { ...before, current: partialEdit(before.current, ev, d) } } });
-      }
+  /** The sounding as it was when each edit began. */
+  const before = new Map<number, ReplaySounding>();
+  for (const { ms, event, d } of steps) {
+    const ev = events[event];
+    if (d && ev.type === 'edit') {
+      const base = before.get(event) ?? state.sounding;
+      if (!base) continue;
+      before.set(event, base);
+      state = { ...state, sounding: { ...base, current: partialEdit(base.current, ev, d) } };
+    } else {
+      state = applyEvent(state, ev);
     }
-    state = applyEvent(state, ev);
-    frames.push({ ms: ev.ms, event: k, final: true, label, state });
-  });
+    frames.push({ ms, event, final: !d, label: describe(ev), state });
+  }
   return frames;
 }

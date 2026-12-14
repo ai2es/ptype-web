@@ -18,11 +18,16 @@ async function runModel(profile: Profile, isOriginal: boolean): Promise<Predicti
   const gen = ++predictGen;
   try {
     const prediction = await predict(profile);
+    const s = useApp.getState();
     // A recording being played back supplies its own predictions.
-    if (gen !== predictGen || useApp.getState().replay) return prediction;
-    useApp.getState().setSounding(
-      isOriginal ? { prediction, originalPrediction: prediction, modelError: undefined } : { prediction, modelError: undefined },
-    );
+    if (s.replay) return prediction;
+    if (gen !== predictGen) {
+      // An edit made before the network had answered for the forecast profile overtook this run. The
+      // answer is still the original forecast's: the tick marks, Reset and the recorder need it.
+      if (isOriginal && s.sounding.original === profile) s.setSounding({ originalPrediction: prediction });
+      return prediction;
+    }
+    s.setSounding(isOriginal ? { prediction, originalPrediction: prediction, modelError: undefined } : { prediction, modelError: undefined });
     return prediction;
   } catch (err) {
     console.error(err);
@@ -92,6 +97,11 @@ export function useSoundingLoader() {
       set({ sounding: { status: manifest ? 'unavailable' : 'loading', message: manifest ? 'No sounding is stored for this run.' : undefined } });
       return;
     }
+    // Closing a replay puts back the sounding from before it, edits and all. Its run, hour and point come
+    // back in the same step, which starts this effect: there is nothing to load.
+    const loadedFor = [init, fhour, point.lon, point.lat, soundingKey].join('|');
+    const shown = useApp.getState().sounding;
+    if (shown.status === 'ready' && shown.loadedFor === loadedFor) return;
     // Keep showing the previous profile while the next one loads (smoother when animating).
     setSounding({ status: 'loading', message: undefined });
     readSounding(entry, fhour, point.lon, point.lat)
@@ -103,6 +113,7 @@ export function useSoundingLoader() {
             cell: { lon: res.lon, lat: res.lat },
             original: res.profile,
             current: cloneProfile(res.profile),
+            loadedFor,
           },
         });
         void runModel(res.profile, true);

@@ -1,4 +1,4 @@
-# Runs the unit tests and builds web/ on every pull request, so a failure shows on the pull request
+# Runs the unit tests (and those of the Python tools) and builds web/ on every pull request, so a failure shows on the pull request
 # instead of after the merge, when the deploy (deploy-web.yml) runs the same steps and stops the site
 # from updating. That is what happened with pull request 16.
 #
@@ -35,3 +35,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      # The Python reader of interaction recordings, against the recording the tests above check.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pandas numpy pytest
+      - run: python -m pytest tools/test_ptype_recording.py -q
