@@ -6,8 +6,8 @@ import { installTerrainReport } from '../debug/terrainReport';
 import { PTYPE_STYLES } from '../config/ptypeStyle';
 import { useApp, type BoundaryId } from '../state/store';
 import { sampleHover, type HoverValue } from './hoverData';
-import { placesAt, setPlaces, type PlaceHover } from './schools';
-import { BOUNDARY_LAYERS, buildStyle } from './style';
+import { installRoadShields } from './roads';
+import { BOUNDARY_LAYERS, buildStyle, mapMaxZoom, MAP_MIN_ZOOM } from './style';
 import { setBasemap } from './terrain';
 import { useWeatherData } from './useWeatherData';
 import { WeatherLayers } from './WeatherLayers';
@@ -22,14 +22,18 @@ export function MapView() {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const [layers, setLayers] = useState<WeatherLayers | null>(null);
-  const [view, setView] = useState({ zoom: INITIAL_VIEW.zoom, lat: INITIAL_VIEW.center[1] });
-  const [hover, setHover] = useState<{ lon: number; lat: number; value: HoverValue | null; place: PlaceHover | null } | null>(null);
+  // A link's map view (applied before the first render) or the default view of the whole domain.
+  const [start] = useState(() => {
+    const v = useApp.getState().mapView;
+    return v ? { center: [v.lon, v.lat] as [number, number], zoom: v.zoom } : INITIAL_VIEW;
+  });
+  const [view, setView] = useState({ zoom: start.zoom, lat: start.center[1] });
+  const [hover, setHover] = useState<{ lon: number; lat: number; value: HoverValue } | null>(null);
   const [mapError, setMapError] = useState<string | null>(null);
 
   const boundaries = useApp((s) => s.boundaries);
   const point = useApp((s) => s.point);
   const basemap = useApp((s) => s.basemap);
-  const places = useApp((s) => s.places);
 
   useEffect(() => {
     if (!container.current) return;
@@ -38,9 +42,9 @@ export function MapView() {
       map = new maplibregl.Map({
         container: container.current,
         style: buildStyle(),
-        ...INITIAL_VIEW,
-        minZoom: 3,
-        maxZoom: 10,
+        ...start,
+        minZoom: MAP_MIN_ZOOM,
+        maxZoom: mapMaxZoom(),
         dragRotate: false,
         pitchWithRotate: false,
         keyboard: false, // arrow keys step through time instead
@@ -57,6 +61,7 @@ export function MapView() {
     // `__terrainReport()` in the console, for the flat-brown terrain that has no known cause yet.
     installTerrainReport(map);
     map.touchZoomRotate.disableRotation();
+    installRoadShields(map);
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-right');
     // Custom layers can be added as soon as the style is in place; no need to wait for tiles.
@@ -83,16 +88,23 @@ export function MapView() {
         startLayers();
       });
     });
-    map.on('moveend', () => setView({ zoom: map.getZoom(), lat: map.getCenter().lat }));
+    map.on('moveend', (e) => {
+      const c = map.getCenter();
+      setView({ zoom: map.getZoom(), lat: c.lat });
+      // Kept for links once someone moves the map (a drag, scroll or zoom button has an originalEvent), or
+      // when a link set it; the map settling into its default view on load leaves links without `map=`.
+      if (e.originalEvent || useApp.getState().mapView) {
+        useApp.getState().set({ mapView: { lon: c.wrap().lng, lat: c.lat, zoom: map.getZoom() } });
+      }
+    });
     map.on('click', (e) => {
-      // A click on a school opens the sounding at the school, not a few pixels beside it.
-      const school = placesAt(map, e.point)?.schoolLngLat;
-      useApp.getState().setPoint(school ? { lon: school[0], lat: school[1] } : { lon: e.lngLat.lng, lat: e.lngLat.lat });
+      // A click on another copy of the world has a longitude past ±180; a link would drop it.
+      const p = e.lngLat.wrap();
+      useApp.getState().setPoint({ lon: p.lng, lat: p.lat });
     });
     map.on('mousemove', (e) => {
       const value = sampleHover(e.lngLat.lng, e.lngLat.lat);
-      const place = placesAt(map, e.point);
-      setHover(value || place ? { lon: e.lngLat.lng, lat: e.lngLat.lat, value, place } : null);
+      setHover(value ? { lon: e.lngLat.lng, lat: e.lngLat.lat, value } : null);
     });
     map.on('mouseout', () => setHover(null));
     map.getCanvas().style.cursor = 'crosshair';
@@ -126,13 +138,6 @@ export function MapView() {
     setBasemap(maplibregl, map, basemap).catch((err) => console.error('terrain basemap:', err));
   }, [basemap, layers]);
 
-  // School and district layers. A failure (the archive not loading) leaves the map as it was.
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !layers) return;
-    setPlaces(maplibregl, map, places).catch((err) => console.error('school layers:', err));
-  }, [places, layers]);
-
   // Marker at the selected sounding point.
   useEffect(() => {
     const map = mapRef.current;
@@ -150,20 +155,14 @@ export function MapView() {
       {hover && (
         <div className="hover-readout" aria-hidden="true">
           <div className="hover-coords">
-            {hover.lat.toFixed(2)}°, {hover.lon.toFixed(2)}°{!hover.value || hover.value.shown ? '' : ' · no HRRR precip'}
+            {hover.lat.toFixed(2)}°, {hover.lon.toFixed(2)}°{hover.value.shown ? '' : ' · no HRRR precip'}
           </div>
-          {hover.value && PTYPE_STYLES.map((s, k) => (
+          {PTYPE_STYLES.map((s, k) => (
             <span key={s.id} style={{ color: s.color }}>
-              {s.label} {Math.round(hover.value!.probs[k] * 100)}%
+              {s.label} {Math.round(hover.value.probs[k] * 100)}%
             </span>
           ))}
-          {hover.value && <span>Uncertainty {hover.value.u.toFixed(2)}</span>}
-          {hover.place && (
-            <div className="hover-place">
-              {hover.place.school && <span>{hover.place.school}</span>}
-              {hover.place.district && <span>{hover.place.district}</span>}
-            </div>
-          )}
+          <span>Uncertainty {hover.value.u.toFixed(2)}</span>
         </div>
       )}
     </div>

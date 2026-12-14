@@ -25,6 +25,10 @@ export function HelpDialog() {
           or hodograph points to change the profile; the network re-runs in your browser and the probabilities update
           as you drag.
         </p>
+        <p>
+          <b>Copy link</b> in the header copies an address that reopens this view: the run and forecast hour, the
+          layers and overlays shown, the map position and the sounding point. Edits to the sounding are not included.
+        </p>
         <h2>Model run and model trend</h2>
         <p>
           <b>Model run</b> steps through the forecast hours of one HRRR run. <b>Model trend</b> fixes the valid time

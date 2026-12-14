@@ -18,7 +18,10 @@ export type Basemap = 'plain' | 'terrain';
 export const DEM_TILES = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 export const DEM_ATTRIBUTION =
   'Terrain: <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noreferrer">Mapzen terrain tiles</a> (USGS 3DEP, SRTM, GMTED2010, ETOPO1)';
-/** The map stops at zoom 10, so finer elevation tiles would never be drawn at their own resolution. */
+/**
+ * Elevation tiles stop at zoom 10 even though the map goes closer: MapLibre stretches them past that,
+ * which is plenty for shading under a 3 km forecast grid and saves loading four times the tiles per zoom.
+ */
 const DEM_MAX_ZOOM = 10;
 const FEET_PER_METRE = 3.28084;
 

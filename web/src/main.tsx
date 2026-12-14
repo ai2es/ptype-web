@@ -6,7 +6,10 @@ import './debug/memory';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { applyUrlState } from './state/startup';
 import './theme.css';
+
+applyUrlState();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

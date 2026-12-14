@@ -2,17 +2,33 @@
 import { create } from 'zustand';
 import { isLowMemoryDevice } from '../config/device';
 import type { Manifest } from '../data/manifest';
-import type { PlaceId, Places } from '../map/schools';
 import type { PrefetchProgress } from '../data/prefetch';
 import type { Prediction } from '../model/evidential';
 import type { Profile } from '../sounding/profile';
 import { initDate, initHour, maxForecastHour, shiftInit, type InitIso } from '../time/times';
 import { nearestFrame, runFrames, trendFrames, validIso, type Frame } from '../time/trend';
 
-export type BoundaryId = 'states' | 'counties' | 'cwas' | 'highways' | 'cities';
+export type BoundaryId = 'states' | 'counties' | 'cwas' | 'roads' | 'cities';
 /** 'run': step through the hours of one run. 'trend': step through the runs valid at one time. */
 export type Mode = 'run' | 'trend';
 export type LayerStatus = 'loading' | 'ok' | 'unavailable' | 'error';
+
+/** Map centre and zoom, kept so a copied link reopens the same view. */
+export interface MapViewState {
+  lon: number;
+  lat: number;
+  zoom: number;
+}
+
+/** First-load values of the display settings a link can carry; a link leaves out the ones still at these. */
+export const DISPLAY_DEFAULTS = {
+  showPtype: true,
+  showBourgouin: false,
+  ptypeOpacity: 0.85,
+  maskToPrecip: true,
+  showUncertainty: false,
+  boundaries: { states: true, counties: false, cwas: false, roads: true, cities: true } as Record<BoundaryId, boolean>,
+};
 
 export interface SoundingState {
   status: 'idle' | 'loading' | 'ready' | 'unavailable' | 'error';
@@ -37,6 +53,8 @@ export interface AppState {
   /** Milliseconds per animation frame. */
   frameMs: number;
   point: { lon: number; lat: number } | null;
+  /** Where the map was last left; null until it is first moved (MapView then starts at its default view). */
+  mapView: MapViewState | null;
   /** Ids of the HRRR fields drawn on the map (see fields/registry.ts). */
   activeFields: string[];
   showPtype: boolean;
@@ -46,8 +64,6 @@ export interface AppState {
   maskToPrecip: boolean;
   showUncertainty: boolean;
   boundaries: Record<BoundaryId, boolean>;
-  /** School and school district layers (map/schools.ts); all off until asked for. */
-  places: Places;
   /** 'terrain' adds hill shading and elevation contours to the plain basemap (map/terrain.ts). */
   basemap: 'plain' | 'terrain';
   /** Load state per map layer id, for the layer menu. */
@@ -80,7 +96,6 @@ export interface AppState {
   setPoint(point: { lon: number; lat: number } | null): void;
   toggleField(id: string): void;
   toggleBoundary(id: BoundaryId): void;
-  togglePlace(id: PlaceId): void;
   setLayerStatus(id: string, status: LayerStatus | null): void;
   setSounding(patch: Partial<SoundingState>): void;
   set(patch: Partial<AppState>): void;
@@ -119,14 +134,10 @@ export const useApp = create<AppState>((set, get) => ({
   playing: false,
   frameMs: 700,
   point: null,
+  mapView: null,
   activeFields: ['t2m'],
-  showPtype: true,
-  showBourgouin: false,
-  ptypeOpacity: 0.85,
-  maskToPrecip: true,
-  showUncertainty: false,
-  boundaries: { states: true, counties: false, cwas: false, highways: true, cities: true },
-  places: { districts: false, publicSchools: false, privateSchools: false },
+  ...DISPLAY_DEFAULTS,
+  boundaries: { ...DISPLAY_DEFAULTS.boundaries },
   basemap: 'plain',
   layerStatus: {},
   // Off by default on phones and tablets: a whole run can exceed what their browsers allow one tab.
@@ -174,7 +185,6 @@ export const useApp = create<AppState>((set, get) => ({
       activeFields: s.activeFields.includes(id) ? s.activeFields.filter((f) => f !== id) : [...s.activeFields, id],
     })),
   toggleBoundary: (id) => set((s) => ({ boundaries: { ...s.boundaries, [id]: !s.boundaries[id] } })),
-  togglePlace: (id) => set((s) => ({ places: { ...s.places, [id]: !s.places[id] } })),
   setLayerStatus: (id, status) =>
     set((s) => {
       const layerStatus = { ...s.layerStatus };

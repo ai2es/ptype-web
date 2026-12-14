@@ -18,7 +18,7 @@ import { Lambert, type GridDef } from '../geo/lambert';
 import { isLowMemoryDevice } from '../config/device';
 import { registerMemoryStats } from '../debug/memory';
 import { toFloat16 } from './float16';
-import { ANCHOR_FILLS, ANCHOR_LINES, LABEL_FONT } from './style';
+import { ANCHOR_FILLS, ANCHOR_LINES, LABEL_FONT, mapMaxZoom } from './style';
 import { BinnedRaster } from './binnedRaster';
 import { PTYPE_CMAP, dominantField } from './ptypeField';
 
@@ -644,13 +644,16 @@ export class WeatherLayers {
 }
 
 /**
- * autumnplot-gl places labels for the map's closest zoom (10) and hides most of them further out, so nearly
+ * autumnplot-gl places labels for the map's closest zoom and hides most of them further out, so nearly
  * all of the label geometry is never seen at the zooms a 9 km contour is read at. Labels were 70% of a
- * contour layer's graphics memory (4.9 of 6.2 MB an hour for sea level pressure). Half the density
- * spaces them as for zoom 9: the same labels up to there, and still about one per line across the window
- * at zoom 10 (a quarter left most lines unlabelled there).
+ * contour layer's graphics memory (4.9 of 6.2 MB an hour for sea level pressure, with the map stopping at
+ * zoom 10). Label spacing is 0.006 / density * 2^(7 - max zoom) (autumnplot-gl Contour.js), so each extra
+ * zoom level the map allows would double the labels. This density spaces them as for zoom 9 whatever the
+ * map's closest zoom: the same labels up to there, about one per line across the window at zoom 10 (a
+ * quarter left most lines unlabelled there), and fewer per window closer in, where the roads are the
+ * point and the contours are smooth over the few kilometres in view.
  */
-const LABEL_DENSITY = 0.5;
+const LABEL_DENSITY = 0.5 * 2 ** (10 - mapMaxZoom());
 
 function labelOpts(format: ((level: number) => string) | undefined, color: string) {
   return {
