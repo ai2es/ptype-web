@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../state/store';
 import { formatUtc, validDate } from '../time/times';
-import { applyEdit, resetSounding } from './controller';
+import { applyEdit, beginEdit, endEdit, resetSounding } from './controller';
 import { Hodograph } from './Hodograph';
 import { ProbabilityBars } from './ProbabilityBars';
 import { profilesEqual } from './profile';
@@ -23,6 +23,8 @@ export function SoundingPanel() {
   const set = useApp((s) => s.set);
   const setPoint = useApp((s) => s.setPoint);
   const point = useApp((s) => s.point);
+  // A recording being played back: the panel shows it and cannot be changed.
+  const replaying = useApp((s) => !!s.replay);
   const panel = useRef<HTMLElement>(null);
   const lastPoint = useRef(point);
 
@@ -60,7 +62,7 @@ export function SoundingPanel() {
         {sounding.status !== 'idle' && (
           <div className="panel-actions">
             <button type="button" className="btn btn-ghost small only-narrow" onClick={backToMap}>Back to map</button>
-            <button type="button" className="btn btn-ghost small" onClick={() => setPoint(null)}>Close</button>
+            <button type="button" className="btn btn-ghost small" disabled={replaying} onClick={() => setPoint(null)}>Close</button>
           </div>
         )}
       </div>
@@ -73,7 +75,7 @@ export function SoundingPanel() {
 
       {current && original && (
         <>
-          <div className={`edit-bar${modified ? ' is-modified' : ''}`}>
+          <div className={`edit-bar${modified ? ' is-modified' : ''}`} inert={replaying}>
             <span className="edit-state">{modified ? 'Modified' : 'Forecast'}</span>
             <label title="How many neighbouring levels move with the point you drag">
               Drag
@@ -91,7 +93,7 @@ export function SoundingPanel() {
             <button type="button" className="btn small" disabled={!modified} onClick={resetSounding}>Reset</button>
           </div>
 
-          <SkewT profile={current} original={original} modified={modified} edit={edit} onEdit={applyEdit} />
+          <SkewT profile={current} original={original} modified={modified} edit={edit} onEdit={applyEdit} onEditStart={beginEdit} onEditEnd={endEdit} />
           <p className="key">
             <span className="key-t">Temperature</span>
             <span className="key-td">Dewpoint</span>
@@ -102,7 +104,7 @@ export function SoundingPanel() {
           <div className="panel-row">
             <section>
               <h3>Hodograph</h3>
-              <Hodograph profile={current} original={original} modified={modified} edit={edit} onEdit={applyEdit} />
+              <Hodograph profile={current} original={original} modified={modified} edit={edit} onEdit={applyEdit} onEditStart={beginEdit} onEditEnd={endEdit} />
             </section>
             <section className="prob-col">
               <h3>Precipitation type probability</h3>

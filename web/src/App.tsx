@@ -5,6 +5,7 @@ import { HelpDialog } from './layout/HelpDialog';
 import { LayerMenu } from './layout/LayerMenu';
 import { Legend } from './layout/Legend';
 import { MapView } from './map/MapView';
+import { ReplayBar } from './recording/ReplayBar';
 import { useSoundingLoader } from './sounding/controller';
 import { SoundingPanel } from './sounding/SoundingPanel';
 import { startApp } from './state/startup';
@@ -25,11 +26,16 @@ export function App() {
   useKeyboardShortcuts();
   useSoundingLoader();
   const manifestError = useApp((s) => s.manifestError);
+  // While a recording is played back the page shows the recording: its own controls are switched off.
+  const replaying = useApp((s) => !!s.replay);
 
   return (
     <div className="app">
       <Header />
-      <TimeBar />
+      <div className="replay-lock" inert={replaying}>
+        <TimeBar />
+      </div>
+      <ReplayBar />
       {manifestError && (
         <div className="banner" role="status">
           The list of precipitation-type forecasts could not be loaded, so only HRRR fields are shown. ({manifestError})
@@ -38,7 +44,9 @@ export function App() {
       <main className="main">
         <div className="map-area">
           <MapView />
-          <LayerMenu />
+          <div className="replay-lock" inert={replaying}>
+            <LayerMenu />
+          </div>
           <Legend />
         </div>
         <SoundingPanel />

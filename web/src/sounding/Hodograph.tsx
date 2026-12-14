@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import type { EditMeta } from '../recording/gesture';
 import { editWind, type EditOptions, type Profile } from './profile';
 
 const SIZE = 150;
@@ -18,10 +19,13 @@ interface Props {
   original: Profile;
   modified: boolean;
   edit: EditOptions;
-  onEdit(profile: Profile): void;
+  /** `delta`: how far the grabbed level has moved, [du, dv] in m/s. */
+  onEdit(profile: Profile, delta: number[]): void;
+  onEditStart(meta: EditMeta): void;
+  onEditEnd(): void;
 }
 
-export function Hodograph({ profile, original, modified, edit, onEdit }: Props) {
+export function Hodograph({ profile, original, modified, edit, onEdit, onEditStart, onEditEnd }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const drag = useRef<{ start: Profile; idx: number; x0: number; y0: number; scale: number; maxKt: number } | null>(null);
 
@@ -38,6 +42,7 @@ export function Hodograph({ profile, original, modified, edit, onEdit }: Props) 
   const onDown = (idx: number) => (e: React.PointerEvent<SVGCircleElement>) => {
     const rect = svgRef.current!.getBoundingClientRect();
     drag.current = { start: profile, idx, x0: e.clientX, y0: e.clientY, scale: SIZE / rect.width, maxKt };
+    onEditStart({ source: 'hodograph', var: 'wind', input: 'drag', level: idx });
     e.currentTarget.setPointerCapture(e.pointerId);
     e.preventDefault();
   };
@@ -45,9 +50,12 @@ export function Hodograph({ profile, original, modified, edit, onEdit }: Props) 
     const d = drag.current;
     if (!d) return;
     const perPx = d.scale / (R / d.maxKt) / KT; // m/s per screen pixel
-    onEdit(editWind(d.start, d.idx, (e.clientX - d.x0) * perPx, -(e.clientY - d.y0) * perPx, edit));
+    const du = (e.clientX - d.x0) * perPx;
+    const dv = -(e.clientY - d.y0) * perPx;
+    onEdit(editWind(d.start, d.idx, du, dv, edit), [du, dv]);
   };
   const onUp = () => {
+    if (drag.current) onEditEnd();
     drag.current = null;
   };
   const onKey = (idx: number) => (e: React.KeyboardEvent) => {
@@ -56,7 +64,8 @@ export function Hodograph({ profile, original, modified, edit, onEdit }: Props) 
     if (!d) return;
     e.preventDefault();
     e.stopPropagation();
-    onEdit(editWind(profile, idx, d[0], d[1], edit));
+    onEditStart({ source: 'hodograph', var: 'wind', input: 'key', level: idx });
+    onEdit(editWind(profile, idx, d[0], d[1], edit), d);
   };
 
   const segments = profile.heights.slice(1).map((z, k) => ({

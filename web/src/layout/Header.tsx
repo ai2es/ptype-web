@@ -2,6 +2,7 @@ import aiLogo from '../assets/ai2es.png';
 import ciraLogo from '../assets/CIRA.png';
 import ncarLogo from '../assets/nsf-ncar.png';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { RecordControls } from '../recording/RecordControls';
 import { syncUrl } from '../state/startup';
 import { useApp } from '../state/store';
 
@@ -113,6 +114,7 @@ export function Header() {
         <img className="logo" src={ciraLogo} alt="CIRA" />
         <img className="logo" src={aiLogo} alt="AI2ES" />
         <CopyLinkButton />
+        <RecordControls />
         <button type="button" className="btn btn-ghost" onClick={() => set({ helpOpen: true })} title="Keyboard shortcuts (?)">
           Shortcuts
         </button>

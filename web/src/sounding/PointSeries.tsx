@@ -166,6 +166,8 @@ export function PointSeries() {
           onPointerMove={(e) => setHover(pick(e))}
           onPointerLeave={() => setHover(null)}
           onClick={(e) => {
+            // The hour on screen belongs to the recording while one is played back.
+            if (useApp.getState().replay) return;
             useApp.getState().setPlaying(false);
             setFrame(pick(e));
           }}

@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import { cpSync, mkdirSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
@@ -31,7 +32,17 @@ function copyRuntimeFiles(): Plugin {
 
 // `base` defaults to a relative path so the same build works at a GitHub Pages
 // project path (/ptype-web/), a custom domain root, and `vite preview`.
+/** Short commit id of the code being built, written into interaction recordings. */
+function appVersion(): string {
+  try {
+    return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    return 'unknown';
+  }
+}
+
 export default defineConfig({
+  define: { __APP_VERSION__: JSON.stringify(appVersion()) },
   base: process.env.VITE_BASE ?? './',
   plugins: [copyRuntimeFiles(), react()],
   worker: { format: 'es' },

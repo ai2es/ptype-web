@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { siteUrl } from '../config/dataSources';
 import { installTerrainReport } from '../debug/terrainReport';
 import { PTYPE_STYLES } from '../config/ptypeStyle';
+import { setMapSource } from '../recording/instrument';
 import { useApp, type BoundaryId } from '../state/store';
 import { sampleHover, type HoverValue } from './hoverData';
 import { installRoadShields } from './roads';
@@ -88,9 +89,20 @@ export function MapView() {
         startLayers();
       });
     });
+    // For the interaction recorder, which needs the view even before the map has been moved.
+    setMapSource({
+      view: () => {
+        const c = map.getCenter();
+        return { lon: c.wrap().lng, lat: c.lat, zoom: map.getZoom() };
+      },
+      jumpTo: (v) => map.jumpTo({ center: [v.lon, v.lat], zoom: v.zoom }),
+    });
     map.on('moveend', (e) => {
       const c = map.getCenter();
       setView({ zoom: map.getZoom(), lat: c.lat });
+      // While a recording is played back the view comes from the recording (see the effect below), so the
+      // map's own moves are not copied to the store.
+      if (useApp.getState().replay) return;
       // Kept for links once someone moves the map (a drag, scroll or zoom button has an originalEvent), or
       // when a link set it; the map settling into its default view on load leaves links without `map=`.
       if (e.originalEvent || useApp.getState().mapView) {
@@ -98,6 +110,8 @@ export function MapView() {
       }
     });
     map.on('click', (e) => {
+      // The marker belongs to the recording while one is played back.
+      if (useApp.getState().replay) return;
       // A click on another copy of the world has a longitude past ±180; a link would drop it.
       const p = e.lngLat.wrap();
       useApp.getState().setPoint({ lon: p.lng, lat: p.lat });
@@ -110,12 +124,22 @@ export function MapView() {
     map.getCanvas().style.cursor = 'crosshair';
     return () => {
       mapRef.current = null;
+      setMapSource(null);
       setLayers(null);
       map.remove();
     };
   }, []);
 
   useWeatherData(layers, view);
+
+  // Follow the map view of a recording being played back (closing it puts the earlier view back itself).
+  useEffect(
+    () =>
+      useApp.subscribe((s, prev) => {
+        if (s.replay && s.mapView && s.mapView !== prev.mapView) mapRef.current?.jumpTo({ center: [s.mapView.lon, s.mapView.lat], zoom: s.mapView.zoom });
+      }),
+    [],
+  );
 
   // Boundary overlay toggles.
   useEffect(() => {

@@ -201,6 +201,56 @@ The barbs are the same up to zoom 9; at zoom 9 and 10 they are 6 km apart where 
   `public/model/ptype_model_weights.bin` (`src/model/denseNet.ts`). Regenerate that file with
   `python tools/export_weights.py public/model` whenever the ONNX model changes.
 
+## Recording a session
+
+**Record** in the header starts writing down what is done with the page; **Stop** saves it as a file,
+`ptype-rec_<UTC start time>_<random id>.jsonl`. Nothing leaves the browser.
+
+A recording is also kept in the browser's storage: copied there every few seconds while it is made, and
+left there after Stop, because a download can be blocked or (on an iPad) opened instead of saved. The
+header then shows **Recordings (n)**, or **Recover recording** if one was cut short by a reload or a crash;
+the list has Save, Replay and Delete for each. The last four are kept, and nothing but Delete or a fifth
+recording removes one. If the storage fills up, older recordings make way first, and if that is not enough
+the header says the recording is no longer backed up.
+
+Tell participants what the file holds: where they clicked, the soundings and their edits, the size of
+their window and the name of their browser (the user agent). There is no name or account in it, only a
+random id. It stays on their device until someone saves it and sends it on.
+
+The file is JSON Lines, one event per line in the order things happened; `src/recording/events.ts` lists
+every field. It holds:
+
+- the run, forecast hour and mode, the map view, and the layers shown, each time one changes;
+- every sounding opened: where, why (`cause`: a click, a change of time with the point open, the animation
+  stopping there, or already open at the start), the whole profile, and the network's probabilities and
+  uncertainty for it. While the animation runs, the hours passing by are `time` events only; the sounding
+  is written for the hour it stops on, or for one that is edited meanwhile. If Record is pressed on a
+  sounding that has already been edited, the edited profile is on the same line as `current`;
+- every edit: skew-T or hodograph, variable (`t`, `td` or `wind`), level and height, drag width and Keep RH,
+  how far the grabbed level moved, the path of the drag (up to 20 samples a second), the whole profile
+  afterwards, and the network's answer for it. A run of arrow-key presses on one handle is one edit;
+- Reset.
+
+**Replay** opens a recording and plays it back on the map and the sounding panel, with play, step and
+speed controls. The soundings come from the file, so the panel replays even after the run has left the
+bucket (the map layers then stay empty). Pauses longer than 1.5 s are cut short. While a recording is
+open the time bar, the layer menu, the sounding's controls and clicks on the map are switched off, the
+arrow keys and Space step and play the recording, and the address bar keeps the view from before, which
+**Exit replay** puts back, edits to the sounding included.
+
+`tools/ptype_recording.py` reads recordings in Python (pandas and numpy):
+
+```python
+import ptype_recording as rec
+tables = rec.load_many("recordings/*.jsonl")  # soundings, edits, profiles, context, session
+summary = rec.summarize(tables)               # by variable, by height, over time, per session
+for state in rec.replay("one.jsonl"): ...     # the session, event by event
+```
+
+`python tools/ptype_recording.py recordings/*.jsonl` prints the summary, and
+`python tools/test_ptype_recording.py` checks the module against `src/testdata/recording.jsonl`, the
+recording the web tests generate (rewrite it with `WRITE_FIXTURE=1 npm test` after changing the format).
+
 ## Commands
 
 | Command | What it does |
@@ -229,9 +279,10 @@ override them (see the comment at the top of that file). The build uses relative
 | `src/sounding/` | skew-T, hodograph, probability bars, editing maths, statistics |
 | `src/model/` | ONNX Runtime wrapper and evidential post-processing |
 | `src/time/` | calendar, slider, animation, keyboard shortcuts |
+| `src/recording/` | interaction recorder, recording file format, replay |
 | `src/state/store.ts` | application state (zustand) |
 | `src/vendor/gribjs/` | vendored GRIB2 decoder (see its README) |
-| `tools/` | `export_onnx.py`, `make_sample_data.py`, `make_test_fixtures.py`, `build_overlays.sh` |
+| `tools/` | `export_onnx.py`, `make_sample_data.py`, `make_test_fixtures.py`, `ptype_recording.py`, `build_overlays.sh` |
 
 ### Adding an HRRR field
 
