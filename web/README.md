@@ -224,6 +224,39 @@ The barbs are the same up to zoom 9; at zoom 9 and 10 they are 6 km apart where 
   `public/model/ptype_model_weights.bin` (`src/model/denseNet.ts`). Regenerate that file with
   `python tools/export_weights.py public/model` whenever the ONNX model changes.
 
+## Recording a session
+
+**Record** in the header starts writing down what is done with the page; **Stop** saves it as a file,
+`ptype-rec_<UTC start time>_<random id>.jsonl`. Nothing leaves the browser. An unfinished recording is
+backed up in the browser every few seconds, and offered as **Recover recording** after a reload or a crash.
+
+The file is JSON Lines, one event per line in the order things happened; `src/recording/events.ts` lists
+every field. It holds:
+
+- the run, forecast hour and mode, the map view, and the layers shown, each time one changes;
+- every sounding opened: where, the whole profile, and the network's probabilities and uncertainty for it;
+- every edit: skew-T or hodograph, variable (`t`, `td` or `wind`), level and height, drag width and Keep RH,
+  how far the grabbed level moved, the path of the drag (up to 20 samples a second), the whole profile
+  afterwards, and the network's answer for it. A run of arrow-key presses on one handle is one edit;
+- Reset.
+
+**Replay** opens a recording and plays it back on the map and the sounding panel, with play, step and
+speed controls. The soundings come from the file, so the panel replays even after the run has left the
+bucket (the map layers then stay empty). Pauses longer than 1.5 s are cut short.
+
+`tools/ptype_recording.py` reads recordings in Python (pandas and numpy):
+
+```python
+import ptype_recording as rec
+tables = rec.load_many("recordings/*.jsonl")  # soundings, edits, profiles, context, session
+summary = rec.summarize(tables)               # by variable, by height, over time, per session
+for state in rec.replay("one.jsonl"): ...     # the session, event by event
+```
+
+`python tools/ptype_recording.py recordings/*.jsonl` prints the summary, and
+`python tools/test_ptype_recording.py` checks the module against `src/testdata/recording.jsonl`, the
+recording the web tests generate (rewrite it with `WRITE_FIXTURE=1 npm test` after changing the format).
+
 ## Commands
 
 | Command | What it does |
@@ -252,9 +285,10 @@ override them (see the comment at the top of that file). The build uses relative
 | `src/sounding/` | skew-T, hodograph, probability bars, editing maths, statistics |
 | `src/model/` | ONNX Runtime wrapper and evidential post-processing |
 | `src/time/` | calendar, slider, animation, keyboard shortcuts |
+| `src/recording/` | interaction recorder, recording file format, replay |
 | `src/state/store.ts` | application state (zustand) |
 | `src/vendor/gribjs/` | vendored GRIB2 decoder (see its README) |
-| `tools/` | `export_onnx.py`, `make_sample_data.py`, `make_test_fixtures.py`, `build_overlays.sh`, `build_schools.sh` |
+| `tools/` | `export_onnx.py`, `make_sample_data.py`, `make_test_fixtures.py`, `ptype_recording.py`, `build_overlays.sh`, `build_schools.sh` |
 
 ### Adding an HRRR field
 

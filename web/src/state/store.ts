@@ -6,6 +6,7 @@ import type { PlaceId, Places } from '../map/schools';
 import type { PrefetchProgress } from '../data/prefetch';
 import type { Prediction } from '../model/evidential';
 import type { Profile } from '../sounding/profile';
+import type { ReplayFrame } from '../recording/replay';
 import { initDate, initHour, maxForecastHour, shiftInit, type InitIso } from '../time/times';
 import { nearestFrame, runFrames, trendFrames, validIso, type Frame } from '../time/trend';
 
@@ -26,6 +27,16 @@ export interface SoundingState {
   modelError?: string;
 }
 
+/** A recording being played back (recording/replayControl.ts). While set, the app shows the recording, not live data. */
+export interface ReplaySession {
+  name: string;
+  frames: ReplayFrame[];
+  index: number;
+  playing: boolean;
+  /** Playback speed, as a multiple of real time. */
+  speed: number;
+}
+
 export interface AppState {
   manifest: Manifest | null;
   manifestError: string | null;
@@ -37,6 +48,9 @@ export interface AppState {
   /** Milliseconds per animation frame. */
   frameMs: number;
   point: { lon: number; lat: number } | null;
+  /** Centre and zoom of the map, kept for the interaction recorder; null until the map exists. */
+  mapView: { lon: number; lat: number; zoom: number } | null;
+  replay: ReplaySession | null;
   /** Ids of the HRRR fields drawn on the map (see fields/registry.ts). */
   activeFields: string[];
   showPtype: boolean;
@@ -119,6 +133,8 @@ export const useApp = create<AppState>((set, get) => ({
   playing: false,
   frameMs: 700,
   point: null,
+  mapView: null,
+  replay: null,
   activeFields: ['t2m'],
   showPtype: true,
   showBourgouin: false,

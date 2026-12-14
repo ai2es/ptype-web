@@ -2,6 +2,7 @@ import aiLogo from '../assets/ai2es.png';
 import ciraLogo from '../assets/CIRA.png';
 import ncarLogo from '../assets/nsf-ncar.png';
 import { useLayoutEffect, useRef, useState } from 'react';
+import { RecordControls } from '../recording/RecordControls';
 import { useApp } from '../state/store';
 
 export const FULL_TITLE = 'Machine Learning Precipitation-Type Uncertainty Analysis';
@@ -55,6 +56,7 @@ export function Header() {
       <div className="header-right">
         <img className="logo" src={ciraLogo} alt="CIRA" />
         <img className="logo" src={aiLogo} alt="AI2ES" />
+        <RecordControls />
         <button type="button" className="btn btn-ghost" onClick={() => set({ helpOpen: true })} title="Keyboard shortcuts (?)">
           Shortcuts
         </button>

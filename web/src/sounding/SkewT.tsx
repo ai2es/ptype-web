@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { EditMeta } from '../recording/gesture';
 import { editThermo, type EditOptions, type Profile } from './profile';
 
 const M = { top: 10, right: 54, bottom: 26, left: 40 };
@@ -84,10 +85,13 @@ interface Props {
   original: Profile;
   modified: boolean;
   edit: EditOptions;
-  onEdit(profile: Profile): void;
+  /** `delta`: how far the grabbed level has moved, deg C. */
+  onEdit(profile: Profile, delta: number[]): void;
+  onEditStart(meta: EditMeta): void;
+  onEditEnd(): void;
 }
 
-export function SkewT({ profile, original, modified, edit, onEdit }: Props) {
+export function SkewT({ profile, original, modified, edit, onEdit, onEditStart, onEditEnd }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ W: 400, H: 430 });
   useLayoutEffect(() => {
@@ -108,15 +112,18 @@ export function SkewT({ profile, original, modified, edit, onEdit }: Props) {
 
   const onDown = (which: 't' | 'td', idx: number) => (e: React.PointerEvent<SVGCircleElement>) => {
     drag.current = { start: profile, which, idx, x0: e.clientX };
+    onEditStart({ source: 'skewt', var: which, input: 'drag', level: idx });
     e.currentTarget.setPointerCapture(e.pointerId);
     e.preventDefault();
   };
   const onMove = (e: React.PointerEvent<SVGCircleElement>) => {
     const d = drag.current;
     if (!d) return;
-    onEdit(editThermo(d.start, d.which, d.idx, (e.clientX - d.x0) * degPerPx, edit));
+    const delta = (e.clientX - d.x0) * degPerPx;
+    onEdit(editThermo(d.start, d.which, d.idx, delta, edit), [delta]);
   };
   const onUp = () => {
+    if (drag.current) onEditEnd();
     drag.current = null;
   };
   /** Arrow keys nudge the focused point by 0.5 °C. */
@@ -124,7 +131,9 @@ export function SkewT({ profile, original, modified, edit, onEdit }: Props) {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
     e.stopPropagation();
-    onEdit(editThermo(profile, which, idx, e.key === 'ArrowLeft' ? -0.5 : 0.5, edit));
+    const delta = e.key === 'ArrowLeft' ? -0.5 : 0.5;
+    onEditStart({ source: 'skewt', var: which, input: 'key', level: idx });
+    onEdit(editThermo(profile, which, idx, delta, edit), [delta]);
   };
 
   const trace = (t: number[], p: number[]) => line(t.map((v, k) => [xOf(v, p[k]), yOf(p[k])]));

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../state/store';
 import { formatUtc, validDate } from '../time/times';
-import { applyEdit, resetSounding } from './controller';
+import { applyEdit, beginEdit, endEdit, resetSounding } from './controller';
 import { Hodograph } from './Hodograph';
 import { ProbabilityBars } from './ProbabilityBars';
 import { profilesEqual } from './profile';
@@ -91,7 +91,7 @@ export function SoundingPanel() {
             <button type="button" className="btn small" disabled={!modified} onClick={resetSounding}>Reset</button>
           </div>
 
-          <SkewT profile={current} original={original} modified={modified} edit={edit} onEdit={applyEdit} />
+          <SkewT profile={current} original={original} modified={modified} edit={edit} onEdit={applyEdit} onEditStart={beginEdit} onEditEnd={endEdit} />
           <p className="key">
             <span className="key-t">Temperature</span>
             <span className="key-td">Dewpoint</span>
@@ -102,7 +102,7 @@ export function SoundingPanel() {
           <div className="panel-row">
             <section>
               <h3>Hodograph</h3>
-              <Hodograph profile={current} original={original} modified={modified} edit={edit} onEdit={applyEdit} />
+              <Hodograph profile={current} original={original} modified={modified} edit={edit} onEdit={applyEdit} onEditStart={beginEdit} onEditEnd={endEdit} />
             </section>
             <section className="prob-col">
               <h3>Precipitation type probability</h3>

@@ -83,7 +83,19 @@ export function MapView() {
         startLayers();
       });
     });
-    map.on('moveend', () => setView({ zoom: map.getZoom(), lat: map.getCenter().lat }));
+    // The store's copy of the view is for the interaction recorder. While a recording is played back the
+    // view comes from the recording instead (see the effect below), so the map's own moves are not copied.
+    const storeView = () => {
+      if (useApp.getState().replay) return;
+      const c = map.getCenter();
+      const r = (x: number, digits: number) => Number(x.toFixed(digits));
+      useApp.getState().set({ mapView: { lon: r(c.lng, 4), lat: r(c.lat, 4), zoom: r(map.getZoom(), 2) } });
+    };
+    storeView();
+    map.on('moveend', () => {
+      setView({ zoom: map.getZoom(), lat: map.getCenter().lat });
+      storeView();
+    });
     map.on('click', (e) => {
       // A click on a school opens the sounding at the school, not a few pixels beside it.
       const school = placesAt(map, e.point)?.schoolLngLat;
@@ -104,6 +116,15 @@ export function MapView() {
   }, []);
 
   useWeatherData(layers, view);
+
+  // Follow the map view of a recording being played back, and go back to the earlier view when it is closed.
+  useEffect(
+    () =>
+      useApp.subscribe((s, prev) => {
+        if ((s.replay || prev.replay) && s.mapView && s.mapView !== prev.mapView) mapRef.current?.jumpTo({ center: [s.mapView.lon, s.mapView.lat], zoom: s.mapView.zoom });
+      }),
+    [],
+  );
 
   // Boundary overlay toggles.
   useEffect(() => {

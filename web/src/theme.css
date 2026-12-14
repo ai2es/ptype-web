@@ -61,6 +61,22 @@ button, select, input { font: inherit; color: inherit; }
 .btn-primary { background: var(--ncar-blue); border-color: var(--ncar-blue); color: #fff; }
 .btn-primary:hover:not(:disabled) { background: var(--ncar-blue-light); }
 .btn-ghost { background: transparent; border-color: transparent; }
+
+/* Interaction recording (recording/RecordControls.tsx) and playback (recording/ReplayBar.tsx). */
+.record-controls { display: flex; align-items: center; gap: 6px; }
+.record-controls .btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rec-dot { width: 9px; height: 9px; border-radius: 50%; background: #ff5a4f; animation: rec-pulse 1.2s ease-in-out infinite; }
+.rec-dot.idle { animation: none; }
+.header .btn.is-recording { border-color: #ff5a4f; }
+.record-error { max-width: 260px; font-size: 11px; color: #ffd7d3; }
+@keyframes rec-pulse { 50% { opacity: 0.25; } }
+.replay-bar { display: flex; align-items: center; gap: 10px; padding: 5px 16px; background: #fff4d6; border-bottom: 1px solid #e6cf8a; font-size: 12px; }
+.replay-bar .transport { display: flex; gap: 4px; }
+.replay-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.replay-slider { flex: 1; min-width: 80px; accent-color: var(--ncar-blue); }
+.replay-what { width: 330px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.replay-bar label { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.replay-bar select { border: 1px solid var(--gray-4); border-radius: var(--radius); padding: 1px 2px; background: #fff; }
 .header .btn-ghost { color: #fff; border-color: rgba(255, 255, 255, 0.45); }
 
 /* Time bar */
