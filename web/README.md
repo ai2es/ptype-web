@@ -61,7 +61,19 @@ shaded layer below the highest 0 °C level carries its energy and depth, its war
 ringed, each 0 °C level has its height at the right-hand edge, and the surface its temperature. The legend
 in the plot's corner adds the totals when there are two layers of a kind, and says so when the profile never
 reaches 0 °C. The values follow the trace while it is dragged, and
-`src/sounding/stats.ts` computes them, layer by layer and in total.
+`src/sounding/stats.ts` computes them, layer by layer and in total. The cold air above the highest 0 °C level
+is shaded more faintly, since it is not one of the layers. Labels keep clear of each other and of the legend;
+where a short plot cannot hold them all, the temperatures of the thinnest layers are left off first (their
+rings stay). Air at exactly 0 °C is in neither kind of layer, though the recorded refreezing depth still
+counts it, as the backend's did.
+
+A thin third trace is the wet-bulb temperature (`src/sounding/wetBulb.ts`, by Normand's rule, within 0.02 °C of
+MetPy), the temperature the air would fall to if precipitation evaporated into it: dry air under cloud can
+cool a layer a degree or two above freezing enough for snow or ice pellets. The highest level where it is 0 °C
+is marked on the 0 °C line with its height at the edge; the legend says so when the wet-bulb is below 0 °C all
+the way up, and carries the height when the plot has no room for it. The trace is worked out from the sounding
+on screen, so it follows an edit, and it is display only: it is not an input to the network and not in the
+recorded statistics. The Wet-bulb box in the bar above the plot turns it off.
 
 With a point selected, the sounding panel charts the four class probabilities and the uncertainty at that
 point along the loop (`src/sounding/PointSeries.tsx`): against forecast hour for the run in run mode, and

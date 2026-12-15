@@ -81,13 +81,31 @@ function splitLayers(tempC: number[], heightsM: number[]) {
   return { profile, heights, layers, upper: low + 1 };
 }
 
+/** A stretch that stays at exactly 0 degC: it neither melts nor refreezes anything. */
+const flat = (l: Layer) => l.energy === 0 && l.extreme === 0;
+
 /**
- * The melting and refreezing layers below the highest 0 degC level, lowest first. Their energies and depths
- * add up to the totals of soundingStats.
+ * The melting and refreezing layers below the highest 0 degC level, lowest first. Their energies add up to the
+ * totals of soundingStats. So do their depths, unless part of the profile is at exactly 0 degC: soundingStats
+ * counts that as refreezing depth, as the backend did, and it is left out here.
  */
 export function soundingLayers(tempC: number[], heightsM: number[]): Layer[] {
   // A level at exactly 0 degC makes layers of no depth, which have nothing to show.
-  return splitLayers(tempC, heightsM).layers.filter((l) => l.depth > 0);
+  return splitLayers(tempC, heightsM).layers.filter((l) => l.depth > 0 && !flat(l));
+}
+
+/**
+ * Heights of the 0 degC levels below and including the highest, lowest first. A stretch that stays at exactly
+ * 0 degC gives its bottom and its top, not every level inside it.
+ */
+export function zeroLevels(tempC: number[], heightsM: number[]): number[] {
+  const layers = splitLayers(tempC, heightsM).layers.filter((l) => l.depth > 0);
+  const out: number[] = [];
+  layers.forEach((l, k) => {
+    const next = layers[k + 1];
+    if (!(flat(l) && next && flat(next)) && out[out.length - 1] !== l.top) out.push(l.top);
+  });
+  return out;
 }
 
 export function soundingStats(tempC: number[], heightsM: number[]): SoundingStats {
