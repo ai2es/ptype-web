@@ -9,6 +9,7 @@ import { wetBulbProfile, wetBulbZeroHeight } from './wetBulb';
 const T_COLOR = '#c62828';
 const TD_COLOR = '#2e7d32';
 const TW_COLOR = '#8e44ad';
+const HANDLE_R = 4.5;
 
 const line = (pts: [number, number][]) => pts.map(([x, y], k) => `${k ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
 
@@ -203,14 +204,20 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
             </g>
           ))}
           {(['td', 't'] as const).map((which) =>
-            profile[which].map((v, k) => (
+            profile[which].map((v, k) => {
+              // A value off the temperature scale, as the dewpoint of dry air at 5 km often is, keeps its handle
+              // at the edge of the plot, drawn hollow, where it can still be seen and dragged.
+              const x = xOf(v, profile.p[k]);
+              const cx = Math.min(w - HANDLE_R, Math.max(HANDLE_R, x));
+              return (
               <circle
                 key={`${which}${k}`}
-                className="handle"
-                cx={xOf(v, profile.p[k])}
+                className={cx === x ? 'handle' : 'handle off-scale'}
+                cx={cx}
                 cy={yOf(profile.p[k])}
-                r={4.5}
+                r={HANDLE_R}
                 fill={which === 't' ? T_COLOR : TD_COLOR}
+                color={which === 't' ? T_COLOR : TD_COLOR}
                 tabIndex={0}
                 role="slider"
                 aria-label={`${which === 't' ? 'Temperature' : 'Dewpoint'} at ${profile.heights[k]} m`}
@@ -224,7 +231,8 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
               >
                 <title>{`${which === 't' ? 'T' : 'Td'} ${v.toFixed(1)} °C · ${profile.heights[k]} m AGL · ${profile.p[k].toFixed(0)} hPa`}</title>
               </circle>
-            )),
+              );
+            }),
           )}
           {/* The values of the melting and refreezing layers, written beside what they measure. They take no
               pointer events, so a handle under a label can still be dragged. */}

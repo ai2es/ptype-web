@@ -185,7 +185,7 @@ describe('buildAnnotations', () => {
     expectTidy(arctic, 'arctic');
     const [sfc] = annotate(arctic).labels;
     expect(sfc.lines).toEqual(['Sfc −35.0 °C']);
-    // Its handle is out of sight, so no line is drawn out to it.
+    // Its place is off the scale, where the handle waits at the edge, so no line is drawn out to it.
     expect(sfc.leader).toBe(false);
     expectTidy(profileOf(Z.map((h) => 39 - h / 150), Z, 1, 1045), 'hot');
     // Under a strong high, where the plot reaches below 1050 hPa to hold the surface.
