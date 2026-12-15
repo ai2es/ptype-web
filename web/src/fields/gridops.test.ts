@@ -15,7 +15,15 @@ describe('contour levels by zoom', () => {
   });
 
   it('returns nothing for a field with no finite values', () => {
-    expect(splitContourLevels(Float32Array.from([NaN, NaN]), 2, 4)).toEqual({ coarse: [], fine: [] });
+    expect(splitContourLevels(Float32Array.from([NaN, NaN]), 2, 4)).toEqual({ coarse: [], fine: [], finest: [] });
+  });
+
+  it('adds the odd degrees as a third set when a finest interval is given', () => {
+    const s = splitContourLevels(Float32Array.from([-5.5, 9.2, 3]), 2, 4, 1);
+    expect(s.coarse).toEqual([-4, 0, 4, 8]);
+    expect(s.fine).toEqual([-2, 2, 6]);
+    expect(s.finest).toEqual([-5, -3, -1, 1, 3, 5, 7, 9]);
+    expect(splitContourLevels(Float32Array.from([-5.5, 9.2]), 2, 4).finest).toEqual([]);
   });
 });
 
