@@ -335,6 +335,8 @@ export class WeatherLayers {
       if (st.type === 'barbs') layers.push(...BARB_TIERS.map((t) => new KeyedLayer(`${def.id}-barbs-${t.name}`, t.minZoom, t.maxZoom)));
       // A second set of layers holds the in-between lines, which only draw once the map is zoomed in.
       if (st.type === 'contour' && st.coarseInterval) layers.push(...names.map((n) => new KeyedLayer(`${def.id}-fine-${n}`, st.fineMinZoom ?? 0)));
+      // And a third for the finest lines, which wait for a closer zoom still.
+      if (st.type === 'contour' && st.coarseInterval && st.finestInterval) layers.push(...names.map((n) => new KeyedLayer(`${def.id}-finest-${n}`, st.finestMinZoom ?? 0)));
       p = { layers, keys: new Set(), pending: new Map(), ptypeOpacity: (st.type === 'fill' || st.type === 'raster') && !!st.ptypeOpacity };
       for (const layer of p.layers) this.map.addLayer(layer as never, st.type === 'fill' || st.type === 'raster' ? ANCHOR_FILLS : ANCHOR_LINES);
       this.prebuilt.set(def.id, p);
@@ -388,10 +390,11 @@ export class WeatherLayers {
         internals.field = null;
       };
       if (style.coarseInterval) {
-        const split = splitContourLevels(data.values, style.interval ?? 1, style.coarseInterval);
+        const split = splitContourLevels(data.values, style.interval ?? 1, style.coarseInterval, style.finestInterval);
         const jobs: Promise<void>[] = [];
         if (split.coarse.length > 0) jobs.push(build({ levels: split.coarse }, entry.layers[0], style.labels ? entry.layers[1] : undefined));
         if (split.fine.length > 0) jobs.push(build({ levels: split.fine }, entry.layers[nLayers], style.labels ? entry.layers[nLayers + 1] : undefined));
+        if (split.finest.length > 0) jobs.push(build({ levels: split.finest }, entry.layers[2 * nLayers], style.labels ? entry.layers[2 * nLayers + 1] : undefined));
         await Promise.all(jobs);
       } else {
         await build(style.levels ? { levels: style.levels } : { interval: style.interval ?? 1 }, entry.layers[0], style.labels ? entry.layers[1] : undefined);

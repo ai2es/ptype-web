@@ -26,6 +26,12 @@ export type FieldStyle =
        */
       coarseInterval?: number;
       fineMinZoom?: number;
+      /**
+       * With `coarseInterval`: also draw every `finestInterval` from zoom `finestMinZoom` inwards. `interval`
+       * must be a multiple of it.
+       */
+      finestInterval?: number;
+      finestMinZoom?: number;
       levels?: number[];
       lineWidth?: number | ((level: number) => number);
       lineStyle?: LineStyle | ((level: number) => LineStyle);
@@ -83,22 +89,26 @@ function contourField(msg: HrrrMessage, values: Float32Array, radius = 4): Field
  * at zoom 4.4; 5.5 is roughly where a few states fill the window.
  */
 const ZOOMED_OUT_4C = { coarseInterval: 4, fineMinZoom: 5.5 };
+/** As ZOOMED_OUT_4C, and every 1 °C from zoom 8, about where one metropolitan area fills the window. */
+const METRO_1C = { ...ZOOMED_OUT_4C, finestInterval: 1, finestMinZoom: 8 };
+const METRO_NOTE = 'every 4 °C (2 °C regional, 1 °C metro), 0 °C bold, below freezing dashed';
 
-const zeroBold = (level: number) => (level === 0 ? 2.5 : 1);
+const zeroBold = (level: number) => (level === 0 ? 3 : 1.5);
 const negDashed = (level: number): LineStyle => (level < 0 ? '--' : '-');
 
-function celsiusContour(id: string, label: string, group: FieldDef['group'], search: string, color: string): FieldDef {
+/** `metro`: add 1 °C contours at metro-scale zoom (near-surface fields; at 850 hPa they would be noise). */
+function celsiusContour(id: string, label: string, group: FieldDef['group'], search: string, color: string, metro = true): FieldDef {
   return {
     id,
     label,
     group,
-    note: 'every 4 °C (2 °C when zoomed in), 0 °C bold, below freezing dashed',
+    note: metro ? METRO_NOTE : 'every 4 °C (2 °C when zoomed in), 0 °C bold, below freezing dashed',
     swatch: color,
     load: async (fetch) => {
       const msg = await fetch(search);
       return contourField(msg, mapValues(msg.data, (v) => v - K), TEMPERATURE_SMOOTH);
     },
-    style: { type: 'contour', color, interval: 2, ...ZOOMED_OUT_4C, lineWidth: zeroBold, lineStyle: negDashed, labels: true },
+    style: { type: 'contour', color, interval: 2, ...(metro ? METRO_1C : ZOOMED_OUT_4C), lineWidth: zeroBold, lineStyle: negDashed, labels: true },
   };
 }
 
@@ -134,13 +144,13 @@ export const FIELDS: FieldDef[] = [
     id: 'wb2m',
     label: '2 m wet-bulb temperature',
     group: 'Surface',
-    note: 'every 4 °C (2 °C when zoomed in), 0 °C bold, below freezing dashed',
+    note: METRO_NOTE,
     swatch: '#0277bd',
     load: async (fetch) => {
       const [t, td] = await Promise.all([fetch(':TMP:2 m above ground:'), fetch(':DPT:2 m above ground:')]);
       return contourField(t, combine(t.data, td.data, (a, b) => wetBulbStull(a - K, b - K)), TEMPERATURE_SMOOTH);
     },
-    style: { type: 'contour', color: '#0277bd', interval: 2, ...ZOOMED_OUT_4C, lineWidth: zeroBold, lineStyle: negDashed, labels: true },
+    style: { type: 'contour', color: '#0277bd', interval: 2, ...METRO_1C, lineWidth: zeroBold, lineStyle: negDashed, labels: true },
   },
   {
     id: 'mslp',
@@ -179,7 +189,7 @@ export const FIELDS: FieldDef[] = [
     },
     style: { type: 'contour', color: '#4527a0', interval: 30, lineWidth: 2, labels: true },
   },
-  celsiusContour('t850', '850 hPa temperature', 'Upper air', ':TMP:850 mb:', '#ef6c00'),
+  celsiusContour('t850', '850 hPa temperature', 'Upper air', ':TMP:850 mb:', '#ef6c00', false),
   {
     id: 'thk',
     label: '1000–500 hPa thickness',

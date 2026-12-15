@@ -231,27 +231,30 @@ h3 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacin
 .barb { fill: none; stroke: var(--ink); stroke-width: 1.1; stroke-linecap: round; }
 /* Values of the melting and refreezing layers, written on the skew-T. Nothing here takes the pointer, so the
    handles underneath stay draggable. */
-.annot, .skewt-legend { pointer-events: none; }
+.annot { pointer-events: none; }
 .annot-label { font-size: 10px; font-variant-numeric: tabular-nums; fill: var(--gray-11); stroke: #fff; stroke-width: 3px; stroke-linejoin: round; paint-order: stroke; }
 .annot-label.warm { fill: #a61e1e; }
 .annot-label.cold { fill: #14506f; }
 .annot-label.wet { fill: #6c2d91; }
-.annot-name { font-weight: 600; }
 .annot-leader { stroke: var(--gray-7); stroke-width: 0.8; }
 .annot-dot { fill: #fff; stroke: #1a658f; stroke-width: 1.6; pointer-events: none; }
 .annot-guide { stroke: #1a658f; stroke-width: 0.9; stroke-dasharray: 2 3; pointer-events: none; }
 .annot-dot.wet, .annot-guide.wet { stroke: #8e44ad; }
+.annot-guide.warm { stroke: #a61e1e; }
+.annot-guide.cold { stroke: #14506f; }
 /* Dark, so it shows around a red handle among its neighbours when the plot is short. */
 .annot-ring { fill: none; stroke: var(--ink); stroke-width: 1.5; }
 /* The key to the traces, and the totals that have no one place on the plot, in its upper-left corner. */
-.legend-box { fill: rgba(255, 255, 255, 0.9); stroke: var(--line); pointer-events: none; }
-.skewt-legend line { stroke-width: 3; }
-.skewt-legend line.wet-bulb { stroke-width: 1.5; }
-.skewt-legend text { font-size: 10px; fill: var(--gray-11); stroke: #fff; stroke-width: 3px; stroke-linejoin: round; paint-order: stroke; }
-.skewt-legend tspan { font-weight: 600; }
-.skewt-legend .warm { fill: #a61e1e; }
-.skewt-legend .cold { fill: #14506f; }
-.skewt-legend .wet { fill: #6c2d91; }
+/* The skew-T's key, under the plot: the traces, then the wet-bulb energies and the Bourgouin type. */
+.skewt-key { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 4px 2px 2px 34px; font-size: 11px; color: var(--gray-11); font-variant-numeric: tabular-nums; }
+.skewt-key-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; }
+.skewt-key b { font-weight: 600; margin-left: 4px; }
+.skewt-key .swatch-item { display: inline-flex; align-items: center; }
+.skewt-key .swatch-item i { display: inline-block; width: 14px; height: 3px; margin-right: 4px; border-radius: 1px; }
+.skewt-key .swatch-item i.thin { height: 1.5px; }
+.skewt-key .warm { color: #a61e1e; }
+.skewt-key .cold { color: #14506f; }
+.skewt-key .wet { color: #6c2d91; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .panel-row { display: flex; gap: 14px; align-items: flex-start; }
 .prob-col { flex: 1; min-width: 0; }
@@ -318,8 +321,8 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12
   .layer-menu { width: 240px; }
 }
 
-/* Phones: the header and time bar took 399 of 812 px. Here the time bar is four short rows (mode and run;
-   step buttons, preload and speed; slider; valid time) and the header one line of title. */
+/* Phones: the header and time bar took 399 of 812 px. Here the time bar is four short rows (mode and run; valid time;
+   step buttons, preload and speed; slider) and the header one line of title. */
 @media (max-width: 600px) {
   .header { padding: 6px 10px; gap: 8px; }
   .header .logo-ncar { height: 30px; padding: 3px 6px; }
@@ -354,7 +357,7 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12
   .speed { order: 3; margin-left: auto; }
   .speed-label { display: none; }
   .slider-wrap { order: 4; flex-basis: 100%; min-width: 0; }
-  .valid { order: 5; flex-basis: 100%; gap: 8px; font-size: 12px; }
+  .valid { order: 0; flex-basis: 100%; gap: 8px; font-size: 12px; }
   .valid .fhour { font-size: 14px; min-width: 30px; }
   .valid-time { white-space: nowrap; }
   .valid .chip { width: auto; margin-left: auto; font-size: 10px; padding: 2px 6px; }
