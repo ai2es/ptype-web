@@ -1,6 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { EditMeta } from '../recording/gesture';
-import { buildAnnotations, degrees, labelBox, LEGEND, legendOf, layerValues, LINE_H, metres } from './annotations';
+import { PTYPE_STYLES } from '../config/ptypeStyle';
+import { buildAnnotations, degrees, keyOf, labelBox, layerValues, LINE_H, metres } from './annotations';
+import { BOURGOUIN_TYPES, revisedBourgouin } from './bourgouin';
 import { editThermo, type EditOptions, type Profile } from './profile';
 import { adiabatsIn, geometry, isobarsIn, M, pressureRange, type Geometry } from './skewtGeometry';
 import { soundingLayers, zeroLevels } from './stats';
@@ -98,19 +100,30 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
   const geom = useMemo(() => geometry(size.W, size.H, { base, top }), [size, base, top]);
   const { W, H, w, h, pBase, pTop, xOf, yOf, degPerPx } = geom;
   const layers = useMemo(() => soundingLayers(profile.t, profile.heights), [profile]);
-  // The legend: the key to the traces, and under it what has no one place on the plot.
-  // The wet-bulb temperature is worked out from the profile on screen, so it follows a drag as it happens.
-  const tw = useMemo(() => (showWetBulb ? wetBulbProfile(profile) : null), [profile, showWetBulb]);
+  // The wet-bulb temperature is worked out from the profile on screen, so it and everything made from it
+  // follow a drag as it happens. It is always needed for the key's energies and the Bourgouin type, and is
+  // drawn only when asked for.
+  const twAll = useMemo(() => wetBulbProfile(profile), [profile]);
+  const tw = showWetBulb ? twAll : null;
   const wetBulbZero = useMemo(() => (tw ? wetBulbZeroHeight(tw, profile.heights) : null), [tw, profile]);
-  const legend = useMemo(() => legendOf(profile, layers, tw && { zero: wetBulbZero, surface: tw[0] }), [profile, layers, tw, wetBulbZero]);
+  // The revised Bourgouin method (Birk et al. 2021) on this sounding, with its wet-bulb melting and
+  // refreezing energies, which are the totals the key gives.
+  const bourgouin = useMemo(() => revisedBourgouin(profile, twAll), [profile, twAll]);
+  const key = useMemo(() => keyOf(profile, layers, tw && { zero: wetBulbZero, surface: tw[0] }), [profile, layers, tw, wetBulbZero]);
   const notes = useMemo(
-    () => buildAnnotations(profile, layers, geom, { zeroLevels: zeroLevels(profile.t, profile.heights), avoid: [legend.box], wetBulbZero }),
-    [profile, layers, geom, legend, wetBulbZero],
+    () => buildAnnotations(profile, layers, geom, { zeroLevels: zeroLevels(profile.t, profile.heights), wetBulbZero }),
+    [profile, layers, geom, wetBulbZero],
   );
   /** Beside the wet-bulb's key: that it has no 0 °C level, or that level's height when the plot had no room for it. */
-  const wetBulbNote = legend.wetBulb && (legend.wetBulb.all ?? (notes.labels.some((l) => l.kind === 'wetbulb') ? null : legend.wetBulb.height));
-  const legendY = (k: number) => 2.5 + (k + 0.5) * LEGEND.row;
-  const said = (name: string) => legend.rows.filter((r) => r.name.startsWith(name));
+  const wetBulbNote = key.wetBulb && (key.wetBulb.all ?? (notes.labels.some((l) => l.kind === 'wetbulb') ? null : key.wetBulb.height));
+  const bestStyle = bourgouin.best && PTYPE_STYLES.find((s) => s.id === bourgouin.best);
+  const bestProb = bourgouin.best ? bourgouin.probs[BOURGOUIN_TYPES.indexOf(bourgouin.best)] : 0;
+  const bourgouinText = bestStyle ? `${bestStyle.label} ${Math.round(bestProb * 100)}%` : 'no type';
+  const bourgouinTitle = `Revised Bourgouin (Birk et al. 2021), independent probabilities: ${PTYPE_STYLES.map((s) => {
+    const k = BOURGOUIN_TYPES.indexOf(s.id);
+    return `${s.label} ${Math.round(bourgouin.probs[k] * 100)}%`;
+  }).join(', ')}. Ice in cloud ${Math.round(bourgouin.probIce)}%.`;
+  const joules = (e: number) => `${Math.trunc(e)} J/kg`;
   const drag = useRef<{ start: Profile; which: 't' | 'td'; idx: number; x0: number } | null>(null);
 
   const onDown = (which: 't' | 'td', idx: number) => (e: React.PointerEvent<SVGCircleElement>) => {
@@ -154,6 +167,7 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
   const barbX = w + 30;
 
   return (
+    <>
     <div ref={wrapRef} className="skewt-wrap">
     <svg className="skewt" width={W} height={H} role="img" aria-label={`Skew-T log-p diagram of temperature${tw ? ', dewpoint and wet-bulb temperature' : ' and dewpoint'} with wind barbs`}>
       <defs>
@@ -184,9 +198,6 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
           {freezingAreas(profile, geom).map((a, k) => (
             <path key={k} d={a.d} className={`area-${a.kind}`} />
           ))}
-          {/* The legend's box is under the traces and its words are over them, so that in cold, dry air, where
-              the traces run through this corner, neither hides the other. */}
-          <rect className="legend-box" x={LEGEND.x} y={LEGEND.y} width={legend.w} height={legend.h} rx={3} />
           {modified && (
             <>
               <path className="trace original" d={trace(original.td, original.p)} stroke={TD_COLOR} />
@@ -234,11 +245,14 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
               );
             }),
           )}
-          {/* The values of the melting and refreezing layers, written beside what they measure. They take no
-              pointer events, so a handle under a label can still be dragged. */}
+          {/* The layers' temperatures, the 0 °C heights and the surface temperature. They take no pointer
+              events, so a handle under a label can still be dragged. */}
           <g className="annot">
             {notes.extremes.map((e, k) => (
-              <circle key={k} className="annot-ring" cx={e.x} cy={e.y} r={7.5} />
+              <g key={k}>
+                {e.guideTo !== undefined && <line className={`annot-guide ${e.warm ? 'warm' : 'cold'}`} x1={e.x + (e.guideTo > e.x ? 7.5 : -7.5)} x2={e.guideTo} y1={e.y} y2={e.y} />}
+                <circle className="annot-ring" cx={e.x} cy={e.y} r={7.5} />
+              </g>
             ))}
             {notes.labels.map((l, k) => {
               const b = labelBox(l);
@@ -246,31 +260,10 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
                 <line key={k} className="annot-leader" x1={l.ax} y1={l.ay} x2={l.ax < b.x0 ? b.x0 - 2 : l.ax > b.x1 ? b.x1 + 2 : l.ax} y2={l.ay < b.y0 ? b.y0 : l.ay > b.y1 ? b.y1 : l.y} />
               ) : null;
             })}
-            <g className="skewt-legend" transform={`translate(${LEGEND.x},${LEGEND.y})`}>
-              <line x1={LEGEND.pad} x2={LEGEND.pad + LEGEND.swatch} y1={legendY(0)} y2={legendY(0)} stroke={T_COLOR} />
-              <text x={LEGEND.pad + LEGEND.swatch + 4} y={legendY(0)} dominantBaseline="central">Temperature</text>
-              <line x1={legend.dewpointX} x2={legend.dewpointX + LEGEND.swatch} y1={legendY(0)} y2={legendY(0)} stroke={TD_COLOR} />
-              <text x={legend.dewpointX + LEGEND.swatch + 4} y={legendY(0)} dominantBaseline="central">Dewpoint</text>
-              {legend.wetBulb && (
-                <>
-                  <line className="wet-bulb" x1={LEGEND.pad} x2={LEGEND.pad + LEGEND.swatch} y1={legendY(1)} y2={legendY(1)} stroke={TW_COLOR} />
-                  <text x={LEGEND.pad + LEGEND.swatch + 4} y={legendY(1)} dominantBaseline="central">
-                    Wet-bulb
-                    {wetBulbNote && <tspan className="wet" dx={4}>{wetBulbNote}</tspan>}
-                  </text>
-                </>
-              )}
-              {legend.rows.map((r, k) => (
-                <text key={r.name} x={LEGEND.pad} y={legendY(k + legend.keyRows)} dominantBaseline="central">
-                  {r.name}
-                  {r.value && <tspan className={r.tone} dx={3}>{r.value}</tspan>}
-                </text>
-              ))}
-            </g>
             {notes.labels.map((l, k) => (
               <text key={k} className={`annot-label ${l.tone}`} textAnchor={l.anchor} dominantBaseline="central">
                 {l.lines.map((s, n) => (
-                  <tspan key={n} className={l.kind === 'layer' && l.lines.length > 1 && n === 0 ? 'annot-name' : undefined} x={l.x} y={l.y + (n - (l.lines.length - 1) / 2) * LINE_H}>{s}</tspan>
+                  <tspan key={n} x={l.x} y={l.y + (n - (l.lines.length - 1) / 2) * LINE_H}>{s}</tspan>
                 ))}
               </text>
             ))}
@@ -306,16 +299,37 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
     {/* The drawing is one image to a screen reader, so the values on it are repeated as text. */}
     <ul className="visually-hidden">
       <li>Surface temperature {degrees(profile.t[0])}</li>
-      {said('All').map((r) => <li key={r.name}>{r.name}</li>)}
+      {key.all && <li>{key.all}</li>}
       {layers.map((l, k) => (
         <li key={k}>
           {l.warm ? 'Melting' : 'Refreezing'} layer from {metres(l.base)} to {metres(l.top)} above ground: {layerValues(l)} deep,{' '}
           {l.warm ? 'warmest' : 'coldest'} {degrees(l.extreme)}
         </li>
       ))}
-      {said('Total').map((r) => <li key={r.name}>{r.name} {r.value}</li>)}
       {wetBulbText && <li>{wetBulbText}</li>}
     </ul>
     </div>
+    {/* The key to the traces, and under it what has no one place on the plot. */}
+    <div className="skewt-key">
+      <div className="skewt-key-row" aria-hidden="true">
+        <span className="swatch-item"><i style={{ background: T_COLOR }} />Temperature</span>
+        <span className="swatch-item"><i style={{ background: TD_COLOR }} />Dewpoint</span>
+        {key.wetBulb && (
+          <span className="swatch-item">
+            <i className="thin" style={{ background: TW_COLOR }} />Wet-bulb
+            {wetBulbNote && <b className="wet">{wetBulbNote}</b>}
+          </span>
+        )}
+        {key.all && <span>{key.all}</span>}
+      </div>
+      <div className="skewt-key-row">
+        <span title="Wet-bulb melting energy, the whole column">Total melting <b className="warm">{joules(bourgouin.meAll)}</b></span>
+        <span title="Wet-bulb refreezing energy beneath the warm layers aloft">Total refreezing <b className="cold">{joules(bourgouin.reFz)}</b></span>
+        <span className="bourgouin" title={bourgouinTitle} aria-live="polite">
+          Bourgouin <b style={bestStyle ? { color: bestStyle.color } : undefined}>{bourgouinText}</b>
+        </span>
+      </div>
+    </div>
+    </>
   );
 }
