@@ -48,6 +48,9 @@ button, select, input { font: inherit; color: inherit; }
 .dialog .citation a, .link-list a, .dialog p a, .layer-note a { color: var(--ncar-blue); }
 /* The dialog has grown past a short screen's height; let it scroll inside the backdrop. */
 .dialog { max-height: calc(100vh - 32px); overflow-y: auto; }
+.avail-key { margin: 0 0 8px; padding-left: 4px; list-style: none; font-size: 13px; }
+.avail-key li { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+.avail-key .avail { cursor: default; }
 .link-list { margin: 0 0 14px; padding-left: 18px; }
 .link-list li { margin-bottom: 4px; }
 .header-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
@@ -119,16 +122,20 @@ button, select, input { font: inherit; color: inherit; }
 .preload-status { display: inline-block; min-width: 3.2em; color: var(--gray-11); font-variant-numeric: tabular-nums; }
 .slider-scale { position: absolute; left: 8px; right: 8px; bottom: 0; height: 12px; font-size: 10px; color: var(--gray-11); }
 .slider-scale span { position: absolute; transform: translateX(-50%); }
-.valid { display: flex; align-items: center; gap: 10px; }
-.valid .fhour { font-weight: 600; font-size: 16px; color: var(--deep-blue); min-width: 34px; }
+.valid { display: flex; align-items: center; gap: 6px; }
+.valid .fhour { font-weight: 600; font-size: 16px; color: var(--deep-blue); }
 .valid-time { min-width: 196px; }
-.chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
-/* Fixed width so the bar does not shift when the status text changes. */
-.valid .chip { flex: none; width: 142px; text-align: center; }
-.chip-ok { background: #e3f1d4; color: #33520a; }
-.chip-muted { background: var(--gray-1); color: var(--gray-11); }
-.speed { display: flex; align-items: center; gap: 6px; font-size: 12px; }
-.speed select { border: 1px solid var(--gray-4); border-radius: var(--radius); padding: 3px 4px; background: #fff; }
+/* What data the hour has: green HRRR and precipitation type, yellow one of them, red neither (see AVAILABILITY). */
+.avail { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.25); cursor: help; }
+.avail-green { background: #3f9b2e; }
+.avail-yellow { background: #f2c230; }
+.avail-red { background: #d33a2c; }
+.avail-gray { background: var(--gray-4); }
+.avail.loading { animation: avail-pulse 1s ease-in-out infinite alternate; }
+@keyframes avail-pulse { to { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .avail.loading { animation: none; } }
+/* Fixed width so the bar does not shift between 1x and 8x. */
+.speed-btn { min-width: 38px; font-variant-numeric: tabular-nums; font-size: 12px; }
 
 /* Init popover */
 .popover { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 28px rgba(1, 33, 105, 0.18); padding: 12px; width: 318px; }
@@ -349,17 +356,15 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12
   .timebar { position: relative; }
   .init-picker { position: static; }
   .popover { top: 40px; left: 10px; width: min(318px, calc(100vw - 20px)); }
-  /* Preload and speed move up beside the step buttons, which would otherwise have a row to themselves. */
+  /* Preload moves up beside the step buttons (speed is one of them), which would otherwise have a row to themselves. */
   .transport { order: 1; gap: 2px; }
   .transport .btn.icon { min-width: 30px; }
   .preload { order: 2; font-size: 12px; gap: 4px; }
   .preload-status { min-width: 0; }
-  .speed { order: 3; margin-left: auto; }
-  .speed-label { display: none; }
   .slider-wrap { order: 4; flex-basis: 100%; min-width: 0; }
   .valid { order: 0; flex-basis: 100%; gap: 8px; font-size: 12px; }
-  .valid .fhour { font-size: 14px; min-width: 30px; }
+  .valid .fhour { font-size: 14px; }
   .valid-time { white-space: nowrap; }
-  .valid .chip { width: auto; margin-left: auto; font-size: 10px; padding: 2px 6px; }
+  .valid .avail { margin-left: auto; }
 }
 .layer-note { margin: 2px 0 0 24px; font-size: 11.5px; line-height: 1.35; color: var(--gray-11); }

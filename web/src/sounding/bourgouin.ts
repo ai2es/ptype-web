@@ -128,7 +128,8 @@ const clip100 = (x: number) => Math.min(Math.max(x, 0), 100);
 
 /**
  * Revised Bourgouin probabilities for a sounding: temperature and dewpoint (over water) and wet-bulb
- * temperature, deg C, at heights above ground, metres, surface first.
+ * temperature, deg C, at heights above ground, metres, surface first. The method uses the wet-bulb; the
+ * skew-T passes the temperature in its place when the wet-bulb is hidden, for the dry-bulb version.
  */
 export function revisedBourgouin(profile: { t: number[]; td: number[]; heights: number[] }, tw: number[]): BourgouinResult {
   const { t, td, heights: z } = profile;

@@ -12,6 +12,9 @@ const T_COLOR = '#c62828';
 const TD_COLOR = '#2e7d32';
 const TW_COLOR = '#8e44ad';
 const HANDLE_R = 4.5;
+/** Closest the centres of a level's temperature and dewpoint handles are drawn, px, so that where the two
+ *  traces meet (saturated air) the handles only partly overlap and either can still be grabbed. */
+const HANDLE_SEP = 1.4 * HANDLE_R;
 
 const line = (pts: [number, number][]) => pts.map(([x, y], k) => `${k ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
 
@@ -39,14 +42,14 @@ export function barbPath(speedKt: number): string {
   return d;
 }
 
-/** Quads between the temperature trace and the 0 °C isotherm, split at each crossing. */
-function freezingAreas(p: Profile, { xOf, yOf }: Geometry) {
+/** Quads between a temperature trace (dry-bulb or wet-bulb) and the 0 °C isotherm, split at each crossing. */
+function freezingAreas(t: number[], p: number[], { xOf, yOf }: Geometry) {
   const pts: { t: number; p: number }[] = [];
-  for (let k = 0; k < p.t.length; k++) {
-    pts.push({ t: p.t[k], p: p.p[k] });
-    if (k < p.t.length - 1 && Math.sign(p.t[k]) !== Math.sign(p.t[k + 1]) && p.t[k] !== p.t[k + 1]) {
-      const f = (0 - p.t[k]) / (p.t[k + 1] - p.t[k]);
-      pts.push({ t: 0, p: Math.exp(Math.log(p.p[k]) + f * (Math.log(p.p[k + 1]) - Math.log(p.p[k]))) });
+  for (let k = 0; k < t.length; k++) {
+    pts.push({ t: t[k], p: p[k] });
+    if (k < t.length - 1 && Math.sign(t[k]) !== Math.sign(t[k + 1]) && t[k] !== t[k + 1]) {
+      const f = (0 - t[k]) / (t[k + 1] - t[k]);
+      pts.push({ t: 0, p: Math.exp(Math.log(p[k]) + f * (Math.log(p[k + 1]) - Math.log(p[k]))) });
     }
   }
   // Cold air above the highest 0 °C level is where the precipitation forms, not a refreezing layer: it is
@@ -99,27 +102,30 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
   const { base, top } = pressureRange(profile.p);
   const geom = useMemo(() => geometry(size.W, size.H, { base, top }), [size, base, top]);
   const { W, H, w, h, pBase, pTop, xOf, yOf, degPerPx } = geom;
-  const layers = useMemo(() => soundingLayers(profile.t, profile.heights), [profile]);
   // The wet-bulb temperature is worked out from the profile on screen, so it and everything made from it
-  // follow a drag as it happens. It is always needed for the key's energies and the Bourgouin type, and is
-  // drawn only when asked for.
-  const twAll = useMemo(() => wetBulbProfile(profile), [profile]);
-  const tw = showWetBulb ? twAll : null;
+  // follow a drag as it happens. When it is shown, the melting and refreezing layers are its layers: the
+  // shading, the layers' temperatures, the energies in the key and the Bourgouin type all come from it.
+  // When it is hidden they all come from the temperature instead.
+  const tw = useMemo(() => (showWetBulb ? wetBulbProfile(profile) : null), [profile, showWetBulb]);
+  const basis = tw ?? profile.t;
+  const layers = useMemo(() => soundingLayers(basis, profile.heights), [basis, profile.heights]);
   const wetBulbZero = useMemo(() => (tw ? wetBulbZeroHeight(tw, profile.heights) : null), [tw, profile]);
-  // The revised Bourgouin method (Birk et al. 2021) on this sounding, with its wet-bulb melting and
-  // refreezing energies, which are the totals the key gives.
-  const bourgouin = useMemo(() => revisedBourgouin(profile, twAll), [profile, twAll]);
-  const key = useMemo(() => keyOf(profile, layers, tw && { zero: wetBulbZero, surface: tw[0] }), [profile, layers, tw, wetBulbZero]);
-  const notes = useMemo(
-    () => buildAnnotations(profile, layers, geom, { zeroLevels: zeroLevels(profile.t, profile.heights), wetBulbZero }),
-    [profile, layers, geom, wetBulbZero],
-  );
+  // The revised Bourgouin method (Birk et al. 2021) on this sounding. Its melting and refreezing energies
+  // are the totals the key gives.
+  const bourgouin = useMemo(() => revisedBourgouin(profile, basis), [profile, basis]);
+  const key = useMemo(() => keyOf({ t: basis }, layers, tw && { zero: wetBulbZero, surface: tw[0] }), [basis, layers, tw, wetBulbZero]);
+  const notes = useMemo(() => {
+    // The 0 °C levels marked are those of the shaded trace. The wet-bulb's highest has its own, named label.
+    const zeros = zeroLevels(basis, profile.heights).filter((z) => z !== wetBulbZero);
+    return buildAnnotations(profile, layers, geom, { zeroLevels: zeros, wetBulbZero });
+  }, [profile, basis, layers, geom, wetBulbZero]);
+  const basisName = tw ? 'Wet-bulb' : 'Temperature';
   /** Beside the wet-bulb's key: that it has no 0 °C level, or that level's height when the plot had no room for it. */
   const wetBulbNote = key.wetBulb && (key.wetBulb.all ?? (notes.labels.some((l) => l.kind === 'wetbulb') ? null : key.wetBulb.height));
   const bestStyle = bourgouin.best && PTYPE_STYLES.find((s) => s.id === bourgouin.best);
   const bestProb = bourgouin.best ? bourgouin.probs[BOURGOUIN_TYPES.indexOf(bourgouin.best)] : 0;
   const bourgouinText = bestStyle ? `${bestStyle.label} ${Math.round(bestProb * 100)}%` : 'no type';
-  const bourgouinTitle = `Revised Bourgouin (Birk et al. 2021), independent probabilities: ${PTYPE_STYLES.map((s) => {
+  const bourgouinTitle = `Revised Bourgouin (Birk et al. 2021) on the ${tw ? 'wet-bulb' : 'dry-bulb'} temperature, independent probabilities: ${PTYPE_STYLES.map((s) => {
     const k = BOURGOUIN_TYPES.indexOf(s.id);
     return `${s.label} ${Math.round(bourgouin.probs[k] * 100)}%`;
   }).join(', ')}. Ice in cloud ${Math.round(bourgouin.probIce)}%.`;
@@ -195,7 +201,7 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
           {isobars.map((p) => (
             <line key={p} className="isobar" x1={0} x2={w} y1={yOf(p)} y2={yOf(p)} />
           ))}
-          {freezingAreas(profile, geom).map((a, k) => (
+          {freezingAreas(basis, profile.p, geom).map((a, k) => (
             <path key={k} d={a.d} className={`area-${a.kind}`} />
           ))}
           {modified && (
@@ -219,11 +225,16 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
               // A value off the temperature scale, as the dewpoint of dry air at 5 km often is, keeps its handle
               // at the edge of the plot, drawn hollow, where it can still be seen and dragged.
               const x = xOf(v, profile.p[k]);
-              const cx = Math.min(w - HANDLE_R, Math.max(HANDLE_R, x));
+              // Where the traces meet or nearly do, the two handles are drawn a little apart.
+              const xt = xOf(profile.t[k], profile.p[k]);
+              const xd = xOf(profile.td[k], profile.p[k]);
+              const short = HANDLE_SEP - (xt - xd);
+              const shown = short > 0 ? x + (which === 't' ? short / 2 : -short / 2) : x;
+              const cx = Math.min(w - HANDLE_R, Math.max(HANDLE_R, shown));
               return (
               <circle
                 key={`${which}${k}`}
-                className={cx === x ? 'handle' : 'handle off-scale'}
+                className={cx === shown ? 'handle' : 'handle off-scale'}
                 cx={cx}
                 cy={yOf(profile.p[k])}
                 r={HANDLE_R}
@@ -302,7 +313,7 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
       {key.all && <li>{key.all}</li>}
       {layers.map((l, k) => (
         <li key={k}>
-          {l.warm ? 'Melting' : 'Refreezing'} layer from {metres(l.base)} to {metres(l.top)} above ground: {layerValues(l)} deep,{' '}
+          {tw ? 'Wet-bulb ' : ''}{l.warm ? (tw ? 'melting' : 'Melting') : tw ? 'refreezing' : 'Refreezing'} layer from {metres(l.base)} to {metres(l.top)} above ground: {layerValues(l)} deep,{' '}
           {l.warm ? 'warmest' : 'coldest'} {degrees(l.extreme)}
         </li>
       ))}
@@ -323,8 +334,8 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
         {key.all && <span>{key.all}</span>}
       </div>
       <div className="skewt-key-row">
-        <span title="Wet-bulb melting energy, the whole column">Total melting <b className="warm">{joules(bourgouin.meAll)}</b></span>
-        <span title="Wet-bulb refreezing energy beneath the warm layers aloft">Total refreezing <b className="cold">{joules(bourgouin.reFz)}</b></span>
+        <span title={`${basisName} melting energy, the whole column`}>Total melting <b className="warm">{joules(bourgouin.meAll)}</b></span>
+        <span title={`${basisName} refreezing energy beneath the warm layers aloft`}>Total refreezing <b className="cold">{joules(bourgouin.reFz)}</b></span>
         <span className="bourgouin" title={bourgouinTitle} aria-live="polite">
           Bourgouin <b style={bestStyle ? { color: bestStyle.color } : undefined}>{bourgouinText}</b>
         </span>

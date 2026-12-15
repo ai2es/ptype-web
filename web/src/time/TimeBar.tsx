@@ -1,4 +1,7 @@
-import { FRAME_SPEEDS, frameIndex, loopFrames, useApp, type Mode } from '../state/store';
+import { useEffect, useState } from 'react';
+import { hrrrAvailable } from '../data/hrrr';
+import { FRAME_SPEEDS, frameIndex, loopFrames, SPEED_MULTIPLES, useApp, type Mode } from '../state/store';
+import { AVAILABILITY } from './availability';
 import { InitPicker } from './InitPicker';
 import { formatInit, formatUtc, validDate } from './times';
 import { leadLabels } from './trend';
@@ -7,6 +10,21 @@ const MODES: { id: Mode; label: string; title: string }[] = [
   { id: 'run', label: 'Model run', title: 'Step through the forecast hours of one HRRR run' },
   { id: 'trend', label: 'Model trend', title: 'Step through every HRRR run valid at one time, longest lead first (dprog/dt)' },
 ];
+
+/** Whether NOAA has the HRRR file for the frame on screen; null while that is being checked. */
+function useHrrrAvailable(init: string | null, fhour: number): boolean | null {
+  const key = init ? `${init}|${fhour}` : '';
+  const [result, setResult] = useState<{ key: string; ok: boolean } | null>(null);
+  useEffect(() => {
+    if (!init) return;
+    let live = true;
+    hrrrAvailable(init, fhour).then((ok) => live && setResult({ key, ok }));
+    return () => {
+      live = false;
+    };
+  }, [init, fhour, key]);
+  return result?.key === key ? result.ok : null;
+}
 
 export function TimeBar() {
   const mode = useApp((s) => s.mode);
@@ -19,6 +37,7 @@ export function TimeBar() {
   const preloadRun = useApp((s) => s.preloadRun);
   const prefetch = useApp((s) => s.prefetch);
   const { setFrame, stepFhour, setPlaying, setFrameMs, setMode } = useApp.getState();
+  const hrrr = useHrrrAvailable(init, fhour);
 
   const trend = mode === 'trend';
   // The slider runs over the frames of the loop, not over hours: in trend mode the leads beyond 18 h are
@@ -29,6 +48,11 @@ export function TimeBar() {
   const indexOf = new Map(frames.map((f, k) => [f.fhour, k]));
   const entry = init ? manifest?.get(init) : undefined;
   const loading = Object.values(layerStatus).includes('loading');
+  const ptype = !!entry?.forecastHours.includes(fhour);
+  const avail = AVAILABILITY[hrrr === null ? 'checking' : hrrr ? (ptype ? 'both' : 'hrrr') : ptype ? 'ptype' : 'none'];
+  const availText = loading ? `${avail.text} (loading…)` : avail.text;
+  const speedAt = Math.max(0, FRAME_SPEEDS.indexOf(frameMs));
+  const nextSpeed = FRAME_SPEEDS[(speedAt + 1) % FRAME_SPEEDS.length];
   // The frame on screen counts as in memory once its layers have drawn, and not before.
   const buffered = preloadRun && prefetch ? [...new Set([...prefetch.ready.filter((h) => h !== fhour), ...(loading ? [] : [fhour])])] : [];
   const missing = trend && prefetch ? prefetch.failed : [];
@@ -68,9 +92,7 @@ export function TimeBar() {
       <div className="valid">
         <span className="fhour">F{String(fhour).padStart(2, '0')}</span>
         <span className="valid-time">{!init ? '' : trend ? `Run ${formatInit(init)}` : `Valid ${formatUtc(validDate(init, fhour))}`}</span>
-        <span className={`chip ${entry?.forecastHours.includes(fhour) ? 'chip-ok' : 'chip-muted'}`}>
-          {loading ? 'Loading…' : entry?.forecastHours.includes(fhour) ? 'Precip type available' : 'HRRR fields only'}
-        </span>
+        <span className={`avail avail-${avail.colour}${loading ? ' loading' : ''}`} role="img" aria-label={availText} title={availText} />
       </div>
       <div className="transport" role="group" aria-label={trend ? 'Model run controls' : 'Forecast hour controls'}>
         <button type="button" className="btn icon" title={trend ? 'Longest lead (Home)' : 'First hour (Home)'} aria-label={trend ? 'Longest lead' : 'First forecast hour'} onClick={pause(() => setFrame(0))}>⏮</button>
@@ -80,6 +102,15 @@ export function TimeBar() {
         </button>
         <button type="button" className="btn icon" title={trend ? 'Newer run (→)' : 'Next hour (→)'} aria-label={`Next ${what}`} onClick={pause(() => stepFhour(1))}>▶</button>
         <button type="button" className="btn icon" title={trend ? 'Analysis (End)' : 'Last hour (End)'} aria-label={trend ? 'Analysis' : 'Last forecast hour'} onClick={pause(() => setFrame(frames.length - 1))}>⏭</button>
+        <button
+          type="button"
+          className="btn speed-btn"
+          title={`Animation speed; 1x is ${(1000 / FRAME_SPEEDS[0]).toFixed(1)} frames per second. Click for ${SPEED_MULTIPLES[FRAME_SPEEDS.indexOf(nextSpeed)]}x ([ / ])`}
+          aria-label={`Animation speed ${SPEED_MULTIPLES[speedAt]}x`}
+          onClick={() => setFrameMs(nextSpeed)}
+        >
+          {SPEED_MULTIPLES[speedAt]}x
+        </button>
       </div>
       <div className="slider-wrap">
         <input
@@ -115,14 +146,6 @@ export function TimeBar() {
         <input type="checkbox" checked={preloadRun} onChange={(e) => useApp.getState().set({ preloadRun: e.target.checked })} />
         {trend ? 'Preload loop' : 'Preload run'}
         <span className="preload-status" role="status">{preloadLabel}</span>
-      </label>
-      <label className="speed">
-        <span className="speed-label">Speed</span>
-        <select value={frameMs} onChange={(e) => setFrameMs(Number(e.target.value))} aria-label="Animation speed">
-          {FRAME_SPEEDS.map((ms) => (
-            <option key={ms} value={ms}>{(1000 / ms).toFixed(1)} fps</option>
-          ))}
-        </select>
       </label>
     </div>
   );
