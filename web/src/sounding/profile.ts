@@ -59,7 +59,11 @@ export interface EditOptions {
 
 /**
  * Apply a temperature or dewpoint drag to `start` (the profile when the drag
- * began). Dewpoint is never allowed above temperature.
+ * began). The dragged trace stops where it meets the other: a dewpoint drag
+ * cannot lift the dewpoint above the temperature, and a temperature drag
+ * cannot take the temperature below the dewpoint (the dewpoint is left where
+ * it was, not pushed down). With `lockRh` the other trace moves with the
+ * dragged one, so the two never meet.
  */
 export function editThermo(start: Profile, which: 't' | 'td', idx: number, delta: number, opts: EditOptions): Profile {
   const out = cloneProfile(start);
@@ -67,6 +71,7 @@ export function editThermo(start: Profile, which: 't' | 'td', idx: number, delta
   if (which === 't') {
     out.t = spreadDelta(start.t, idx, delta, opts.sigma);
     if (opts.lockRh) out.td = out.t.map((t, i) => dewpointFromVapPres(satVapPres(t) * rh[i]));
+    else out.t = out.t.map((t, i) => Math.max(t, Math.min(start.td[i], start.t[i])));
   } else {
     out.td = spreadDelta(start.td, idx, delta, opts.sigma);
     if (opts.lockRh) out.t = out.td.map((td, i) => dewpointFromVapPres(satVapPres(td) / rh[i]));
