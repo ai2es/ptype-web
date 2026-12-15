@@ -56,6 +56,17 @@ link in trend mode.
 Any HRRR run counts. A run without a generated precipitation-type forecast shows its HRRR fields only, as in
 run mode; a run whose file is not on NOAA's bucket is hatched on the slider and passed over by the animation.
 
+The melting and refreezing layers are measured on the skew-T itself (`src/sounding/annotations.ts`): each
+shaded layer below the highest 0 °C level carries its energy and depth, its warmest or coldest level is
+ringed, each 0 °C level has its height at the right-hand edge, and the surface its temperature. The legend
+in the plot's corner adds the totals when there are two layers of a kind, and says so when the profile never
+reaches 0 °C. The values follow the trace while it is dragged, and
+`src/sounding/stats.ts` computes them, layer by layer and in total. The cold air above the highest 0 °C level
+is shaded more faintly, since it is not one of the layers. Labels keep clear of each other and of the legend;
+where a short plot cannot hold them all, the temperatures of the thinnest layers are left off first (their
+rings stay). Air at exactly 0 °C is in neither kind of layer, though the recorded refreezing depth still
+counts it, as the backend's did.
+
 With a point selected, the sounding panel charts the four class probabilities and the uncertainty at that
 point along the loop (`src/sounding/PointSeries.tsx`): against forecast hour for the run in run mode, and
 from every run of the loop in trend mode. Each value is the stored sounding put through the network, the same
@@ -276,7 +287,7 @@ override them (see the comment at the top of that file). The build uses relative
 | `src/fields/registry.ts` | HRRR overlay fields; add an entry to add a field |
 | `src/map/` | MapLibre map, basemap style, autumnplot-gl layers |
 | `src/data/` | readers: manifest, topozarr, sounding Zarr, HRRR GRIB |
-| `src/sounding/` | skew-T, hodograph, probability bars, editing maths, statistics |
+| `src/sounding/` | skew-T and its annotations, hodograph, probability bars, editing maths, statistics |
 | `src/model/` | ONNX Runtime wrapper and evidential post-processing |
 | `src/time/` | calendar, slider, animation, keyboard shortcuts |
 | `src/recording/` | interaction recorder, recording file format, replay |
