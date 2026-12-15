@@ -188,8 +188,9 @@ export function buildAnnotations(
   const crossings: Annotations['crossings'] = [];
   const extremes: Annotations['extremes'] = [];
   const surface = profile.heights[0];
-  // Over high ground the top of the profile is above the top of the plot, and in a strong high the surface is
-  // below its foot. What is out of sight is not labelled, and no line is drawn out to it.
+  // The skew-T chooses a pressure range that holds every level, but a temperature can still be off the scale
+  // to the left or the right, and a plot in another range can leave the top or the foot of a profile outside.
+  // What is out of sight is not labelled, and no line is drawn out to it.
   const inPlot = (x: number, y: number) => x >= 0 && x <= w && y >= 0 && y <= h;
 
   /** Left of the dewpoint trace (or the temperature trace if that is further left) at a height. */

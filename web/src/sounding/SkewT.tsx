@@ -2,14 +2,14 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { EditMeta } from '../recording/gesture';
 import { buildAnnotations, degrees, labelBox, LEGEND, legendOf, layerValues, LINE_H, metres } from './annotations';
 import { editThermo, type EditOptions, type Profile } from './profile';
-import { geometry, M, P_BASE, P_TOP, type Geometry } from './skewtGeometry';
+import { adiabatsIn, geometry, isobarsIn, M, pressureRange, type Geometry } from './skewtGeometry';
 import { soundingLayers, zeroLevels } from './stats';
 import { wetBulbProfile, wetBulbZeroHeight } from './wetBulb';
 
-const ISOBARS = [1000, 925, 850, 700, 600, 500];
 const T_COLOR = '#c62828';
 const TD_COLOR = '#2e7d32';
 const TW_COLOR = '#8e44ad';
+const HANDLE_R = 4.5;
 
 const line = (pts: [number, number][]) => pts.map(([x, y], k) => `${k ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
 
@@ -92,8 +92,11 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const geom = useMemo(() => geometry(size.W, size.H), [size]);
-  const { W, H, w, h, xOf, yOf, degPerPx } = geom;
+  // The pressure range comes from the profile's pressures, which no edit changes, so the plot holds still
+  // while a handle is dragged. The edited profile has a new array each time, hence the two numbers.
+  const { base, top } = pressureRange(profile.p);
+  const geom = useMemo(() => geometry(size.W, size.H, { base, top }), [size, base, top]);
+  const { W, H, w, h, pBase, pTop, xOf, yOf, degPerPx } = geom;
   const layers = useMemo(() => soundingLayers(profile.t, profile.heights), [profile]);
   // The legend: the key to the traces, and under it what has no one place on the plot.
   // The wet-bulb temperature is worked out from the profile on screen, so it follows a drag as it happens.
@@ -143,9 +146,11 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
     : `Wet-bulb temperature ${tw[0] > 0 ? 'above' : 'below'} 0 °C at every level`;
   const isotherms = [];
   for (let t = -100; t <= 40; t += 5) isotherms.push(t);
-  const adiabats = [];
-  for (let theta = 250; theta <= 330; theta += 10) adiabats.push(theta);
-  const pSteps = Array.from({ length: 25 }, (_, k) => P_BASE - k * 25);
+  const adiabats = adiabatsIn(geom);
+  const isobars = isobarsIn(geom);
+  const pSteps: number[] = [];
+  for (let p = pBase; p > pTop; p -= 25) pSteps.push(p);
+  pSteps.push(pTop);
   const barbX = w + 30;
 
   return (
@@ -170,10 +175,10 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
             <line
               key={t}
               className={t === 0 ? 'isotherm zero' : 'isotherm'}
-              x1={xOf(t, P_BASE)} y1={h} x2={xOf(t, P_TOP)} y2={0}
+              x1={xOf(t, pBase)} y1={h} x2={xOf(t, pTop)} y2={0}
             />
           ))}
-          {ISOBARS.map((p) => (
+          {isobars.map((p) => (
             <line key={p} className="isobar" x1={0} x2={w} y1={yOf(p)} y2={yOf(p)} />
           ))}
           {freezingAreas(profile, geom).map((a, k) => (
@@ -199,14 +204,20 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
             </g>
           ))}
           {(['td', 't'] as const).map((which) =>
-            profile[which].map((v, k) => (
+            profile[which].map((v, k) => {
+              // A value off the temperature scale, as the dewpoint of dry air at 5 km often is, keeps its handle
+              // at the edge of the plot, drawn hollow, where it can still be seen and dragged.
+              const x = xOf(v, profile.p[k]);
+              const cx = Math.min(w - HANDLE_R, Math.max(HANDLE_R, x));
+              return (
               <circle
                 key={`${which}${k}`}
-                className="handle"
-                cx={xOf(v, profile.p[k])}
+                className={cx === x ? 'handle' : 'handle off-scale'}
+                cx={cx}
                 cy={yOf(profile.p[k])}
-                r={4.5}
+                r={HANDLE_R}
                 fill={which === 't' ? T_COLOR : TD_COLOR}
+                color={which === 't' ? T_COLOR : TD_COLOR}
                 tabIndex={0}
                 role="slider"
                 aria-label={`${which === 't' ? 'Temperature' : 'Dewpoint'} at ${profile.heights[k]} m`}
@@ -220,7 +231,8 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
               >
                 <title>{`${which === 't' ? 'T' : 'Td'} ${v.toFixed(1)} °C · ${profile.heights[k]} m AGL · ${profile.p[k].toFixed(0)} hPa`}</title>
               </circle>
-            )),
+              );
+            }),
           )}
           {/* The values of the melting and refreezing layers, written beside what they measure. They take no
               pointer events, so a handle under a label can still be dragged. */}
@@ -265,11 +277,11 @@ export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, 
           </g>
         </g>
         <rect x={0} y={0} width={w} height={h} className="plot-frame" />
-        {ISOBARS.map((p) => (
+        {isobars.map((p) => (
           <text key={p} className="axis-label" x={-5} y={yOf(p)} textAnchor="end" dominantBaseline="middle">{p}</text>
         ))}
         {[-30, -20, -10, 0, 10, 20, 30].map((t) => (
-          <text key={t} className="axis-label" x={xOf(t, P_BASE)} y={h + 14} textAnchor="middle">{t}</text>
+          <text key={t} className="axis-label" x={xOf(t, pBase)} y={h + 14} textAnchor="middle">{t}</text>
         ))}
         <text className="axis-title" x={w / 2} y={h + 25} textAnchor="middle">°C</text>
         <text className="axis-title" x={-28} y={-2}>hPa</text>
