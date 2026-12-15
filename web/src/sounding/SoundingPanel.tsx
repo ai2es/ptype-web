@@ -17,6 +17,7 @@ export function SoundingPanel() {
   const fhour = useApp((s) => s.fhour);
   const editSigma = useApp((s) => s.editSigma);
   const lockRh = useApp((s) => s.lockRh);
+  const showWetBulb = useApp((s) => s.showWetBulb);
   const set = useApp((s) => s.set);
   const setPoint = useApp((s) => s.setPoint);
   const point = useApp((s) => s.point);
@@ -73,7 +74,7 @@ export function SoundingPanel() {
         <>
           <div className={`edit-bar${modified ? ' is-modified' : ''}`} inert={replaying}>
             <span className="edit-state">{modified ? 'Modified' : 'Forecast'}</span>
-            <label title="How many neighbouring levels move with the point you drag">
+            <label className="drag-width" title="How many neighbouring levels move with the point you drag">
               Drag
               <select value={editSigma} onChange={(e) => set({ editSigma: Number(e.target.value) })}>
                 <option value={0}>one level</option>
@@ -86,10 +87,14 @@ export function SoundingPanel() {
               <input type="checkbox" checked={lockRh} onChange={() => set({ lockRh: !lockRh })} />
               Keep RH
             </label>
+            <label title="Draw the wet-bulb temperature, and mark the highest level where it is 0 °C">
+              <input type="checkbox" checked={showWetBulb} onChange={() => set({ showWetBulb: !showWetBulb })} />
+              Wet-bulb
+            </label>
             <button type="button" className="btn small" disabled={!modified} onClick={resetSounding}>Reset</button>
           </div>
 
-          <SkewT profile={current} original={original} modified={modified} edit={edit} onEdit={applyEdit} onEditStart={beginEdit} onEditEnd={endEdit} />
+          <SkewT profile={current} original={original} modified={modified} edit={edit} showWetBulb={showWetBulb} onEdit={applyEdit} onEditStart={beginEdit} onEditEnd={endEdit} />
 
           <div className="panel-row">
             <section>

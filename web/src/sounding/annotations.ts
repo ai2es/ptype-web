@@ -1,6 +1,6 @@
 /**
- * The melting and refreezing values written on the skew-T: what each label says and where it goes.
- * Pure geometry, so the placement can be tested without drawing anything.
+ * The melting and refreezing values written on the skew-T, and the height of the wet-bulb 0 °C level: what
+ * each label says and where it goes. Pure geometry, so the placement can be tested without drawing anything.
  */
 import type { Profile } from './profile';
 import type { Geometry } from './skewtGeometry';
@@ -16,7 +16,7 @@ export const LINE_H = 11.5;
 const WIDTHS: Record<string, number> = {
   0: 6.3, 1: 3.2, 2: 5.8, 3: 5.9, 4: 6.3, 5: 6.3, 6: 6.4, 7: 5.5, 8: 6.3, 9: 6.3,
   ' ': 2.7, '·': 2.1, '.': 2.1, '/': 4.8, '°': 4.1, '−': 5.5,
-  A: 6.7, C: 7.7, D: 7.1, J: 5.3, M: 9, R: 6.4, S: 5.9, T: 5.4,
+  '-': 5.5, A: 6.7, C: 7.7, D: 7.1, J: 5.3, M: 9, R: 6.4, S: 5.9, T: 5.4, W: 9.8,
   a: 6.8, b: 6.8, c: 6.1, d: 6.8, e: 6.2, f: 3.4, g: 6.8, h: 6.4, i: 2.8, k: 5.2, l: 2.8, m: 10.3, n: 6.6,
   o: 6.4, p: 6.8, r: 4, t: 3.9, u: 6.4, v: 5.6, w: 8.2, z: 4.8,
 };
@@ -28,10 +28,11 @@ const OFFSET = 9;
 const GAP = 1.5;
 const EDGE = 2;
 
-export type Tone = 'warm' | 'cold' | 'plain';
+/** `wet`: about the wet-bulb trace, and drawn in its colour. */
+export type Tone = 'warm' | 'cold' | 'plain' | 'wet';
 
 export interface Label {
-  kind: 'layer' | 'crossing' | 'extreme' | 'surface';
+  kind: 'layer' | 'crossing' | 'extreme' | 'surface' | 'wetbulb';
   tone: Tone;
   /** The point of the plot the label is about. */
   ax: number;
@@ -47,8 +48,8 @@ export interface Label {
 
 export interface Annotations {
   labels: Label[];
-  /** Where the temperature trace meets 0 °C. */
-  crossings: { x: number; y: number; /** Where the guide line to the height at the edge ends, if it has one. */ guideTo?: number }[];
+  /** Where the temperature trace meets 0 °C, and (`wet`) where the wet-bulb trace last does. */
+  crossings: { x: number; y: number; /** Where the guide line to the height at the edge ends, if it has one. */ guideTo?: number; wet?: boolean }[];
   /** The warmest level of each melting layer and the coldest of each refreezing one. */
   extremes: { x: number; y: number; warm: boolean }[];
 }
@@ -94,9 +95,35 @@ export function labelBox(l: Label) {
 interface Draft extends Label {
   /** Height of the label's point, metres, used to find the traces beside it. */
   z: number;
+  /** A height at the right-hand edge, on its guide line, which the labels around the trace make room for. */
+  edge?: boolean;
 }
 
-export function buildAnnotations(profile: Profile, layers: Layer[], geom: Pick<Geometry, 'w' | 'h' | 'xOf' | 'yOf'>): Annotations {
+type PlotGeometry = Pick<Geometry, 'w' | 'h' | 'xOf' | 'yOf'>;
+
+/**
+ * `wetBulbZero`: height of the highest level where the wet-bulb temperature is 0 °C, metres above ground, when
+ * the wet-bulb trace is drawn and has one. Its label is the one thing here the plot can do without: where the
+ * plot is too full for it to fit, the level is still marked, the other labels stay where they are without
+ * it, and no label is of kind `wetbulb`, which tells the skew-T to give the height in its legend instead.
+ */
+export function buildAnnotations(profile: Profile, layers: Layer[], geom: PlotGeometry, wetBulbZero: number | null = null): Annotations {
+  const all = layout(profile, layers, geom, wetBulbZero);
+  if (wetBulbZero === null || tidy(all.labels, geom)) return all;
+  const rest = layout(profile, layers, geom, null);
+  return { ...rest, crossings: [...rest.crossings, ...all.crossings.filter((c) => c.wet).map(({ x, y }) => ({ x, y, wet: true }))] };
+}
+
+/** True when every label is inside the plot and none covers another. */
+function tidy(labels: Label[], { w, h }: Pick<Geometry, 'w' | 'h'>): boolean {
+  const boxes = labels.map(labelBox);
+  return boxes.every(
+    (a, i) => a.x0 >= 0 && a.x1 <= w && a.y0 >= 0 && a.y1 <= h
+      && boxes.every((b, j) => j <= i || a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0),
+  );
+}
+
+function layout(profile: Profile, layers: Layer[], geom: PlotGeometry, wetBulbZero: number | null): Annotations {
   const { w, h, xOf, yOf } = geom;
   const drafts: Draft[] = [];
   const crossings: Annotations['crossings'] = [];
@@ -167,11 +194,11 @@ export function buildAnnotations(profile: Profile, layers: Layer[], geom: Pick<G
     const start = w - EDGE - textWidth(text) - 3;
     if (start > cx + 12) {
       crossings.push({ x: cx, y: cy, guideTo: start });
-      drafts.push({ kind: 'crossing', tone: 'plain', z: l.top, ax: start, ay: cy, x: w - EDGE, y: cy, anchor: 'end', lines: [text], leader: false });
+      drafts.push({ kind: 'crossing', tone: 'plain', z: l.top, ax: start, ay: cy, x: w - EDGE, y: cy, anchor: 'end', lines: [text], leader: false, edge: true });
     } else {
       // Near the top of the plot the 0 °C line has reached the edge, and the height goes to its left.
       crossings.push({ x: cx, y: cy });
-      drafts.push({ kind: 'crossing', tone: 'plain', z: l.top, ax: cx, ay: cy, x: cx - OFFSET, y: cy, anchor: 'end', lines: [text], leader: false });
+      drafts.push({ kind: 'crossing', tone: 'plain', z: l.top, ax: cx, ay: cy, x: cx - OFFSET, y: cy, anchor: 'end', lines: [text], leader: false, edge: true });
     }
   }
 
@@ -182,9 +209,28 @@ export function buildAnnotations(profile: Profile, layers: Layer[], geom: Pick<G
     x: sx + OFFSET, y: sy, anchor: 'start', lines: [`Sfc ${degrees(profile.t[0])}`], leader: false,
   });
 
+  // The wet-bulb 0 °C level is on the 0 °C line too, at or below the highest 0 °C level of the temperature,
+  // and its height is read off at the edge in the same way. It is named, being the only one of its kind.
+  if (wetBulbZero !== null) {
+    const q = levelAt(profile, wetBulbZero);
+    const cx = xOf(0, q.p);
+    const cy = yOf(q.p);
+    const text = `Wet-bulb ${metres(wetBulbZero)}`;
+    const start = w - EDGE - textWidth(text) - 3;
+    const label: Omit<Draft, 'ax' | 'ay' | 'x'> = { kind: 'wetbulb', tone: 'wet', z: wetBulbZero, y: cy, anchor: 'end', lines: [text], leader: false };
+    if (start > cx + 12) {
+      crossings.push({ x: cx, y: cy, guideTo: start, wet: true });
+      drafts.push({ ...label, ax: start, ay: cy, x: w - EDGE, edge: true });
+    } else {
+      // No room between the 0 °C line and the edge: it goes beside the traces like the labels of the layers.
+      crossings.push({ x: cx, y: cy, wet: true });
+      drafts.push({ ...label, ax: cx, ay: cy, x: leftOf(wetBulbZero) });
+    }
+  }
+
   // A label that would leave the plot goes to the other side of the traces, and failing that is held inside.
   for (const d of drafts) {
-    if (d.kind === 'crossing') continue;
+    if (d.edge) continue;
     const wd = labelWidth(d);
     if (d.anchor === 'start' && d.x + wd > w - EDGE) {
       const x = leftOf(d.z);
@@ -204,8 +250,8 @@ export function buildAnnotations(profile: Profile, layers: Layer[], geom: Pick<G
   // Where each label was meant to go: one that ends up elsewhere gets a line back to its point.
   const home = drafts.map((d) => d.y);
   // The heights at the edge stay on their guide lines; the labels around the trace make room for them.
-  const edge = drafts.filter((d) => d.kind === 'crossing');
-  const beside = drafts.filter((d) => d.kind !== 'crossing');
+  const edge = drafts.filter((d) => d.edge);
+  const beside = drafts.filter((d) => !d.edge);
   spread(edge, h, []);
   spread(beside, h, edge);
   // A label that was moved up or down is now beside other levels, and steps out to clear their handles too.
@@ -219,7 +265,7 @@ export function buildAnnotations(profile: Profile, layers: Layer[], geom: Pick<G
   }
   spread(beside, h, edge);
 
-  const labels = drafts.map(({ z: _z, ...d }, k) => {
+  const labels = drafts.map(({ z: _z, edge: _edge, ...d }, k) => {
     const b = labelBox(d);
     const dx = d.ax < b.x0 ? b.x0 - d.ax : d.ax > b.x1 ? d.ax - b.x1 : 0;
     return { ...d, leader: Math.abs(d.y - home[k]) > 5 || dx > 26 };

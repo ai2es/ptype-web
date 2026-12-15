@@ -4,6 +4,7 @@ import { buildAnnotations, labelBox } from './annotations';
 import type { Profile } from './profile';
 import { geometry, M } from './skewtGeometry';
 import { soundingLayers } from './stats';
+import { wetBulbProfile, wetBulbZeroHeight } from './wetBulb';
 
 /** A profile at the fixture heights with a 2 degC dewpoint depression and a standard pressure fall-off. */
 function profileOf(t: number[], heights: number[] = fixtures.heights, spreadC = 2): Profile {
@@ -24,12 +25,20 @@ function profileOf(t: number[], heights: number[] = fixtures.heights, spreadC = 
 const SIZES = [
   geometry(336 + M.left + M.right, 350 + M.top + M.bottom),
   geometry(253 + M.left + M.right, 364 + M.top + M.bottom),
-  geometry(401, 200),
+  geometry(421, 200),
 ];
 
-function expectTidy(profile: Profile) {
+/** The profile's own wet-bulb 0 °C level, as the skew-T passes it when the wet-bulb trace is drawn. */
+const wetBulbZeroOf = (profile: Profile) => wetBulbZeroHeight(wetBulbProfile(profile), profile.heights);
+
+/** No label leaves the plot or covers another, with the wet-bulb trace off and (`wetBulbZero`) on. */
+function expectTidy(profile: Profile, wetBulbZero: number | null = null) {
+  if (wetBulbZero === null) {
+    const own = wetBulbZeroOf(profile);
+    if (own !== null) expectTidy(profile, own);
+  }
   for (const geom of SIZES) {
-    const { labels } = buildAnnotations(profile, soundingLayers(profile.t, profile.heights), geom);
+    const { labels } = buildAnnotations(profile, soundingLayers(profile.t, profile.heights), geom, wetBulbZero);
     const boxes = labels.map(labelBox);
     for (const b of boxes) {
       expect(b.x0).toBeGreaterThanOrEqual(0);
@@ -108,5 +117,82 @@ describe('buildAnnotations', () => {
     expectTidy(high);
     const warmAloft = z.map((h) => (h < 3500 ? 6 - h / 700 : h < 4500 ? 1.2 : -4));
     expectTidy(profileOf(warmAloft));
+  });
+
+  describe('with the wet-bulb 0 °C level', () => {
+    // Above freezing to 500 m in air dry enough that the wet-bulb is 0 °C well below that.
+    const heights = [0, 250, 500, 750, 1000, 1250, 1500];
+    const dry = profileOf([3, 1.5, 0, -1.5, -3, -4.5, -6], heights, 5);
+
+    it('writes its height at the edge, on a guide line from where the wet-bulb trace meets 0 °C', () => {
+      const wbz = wetBulbZeroOf(dry)!;
+      expect(wbz).toBeGreaterThan(0);
+      expect(wbz).toBeLessThan(250);
+      const geom = SIZES[0];
+      const a = buildAnnotations(dry, soundingLayers(dry.t, heights), geom, wbz);
+      const label = a.labels.find((l) => l.kind === 'wetbulb')!;
+      expect(label.lines).toEqual([`Wet-bulb ${wbz.toFixed(0)} m`]);
+      expect(label.tone).toBe('wet');
+      expect(label.anchor).toBe('end');
+      expect(label.x).toBeGreaterThan(geom.w - 5);
+      const mark = a.crossings.find((c) => c.wet)!;
+      // On the 0 °C line, below the 0 °C level of the temperature.
+      const freezing = a.crossings.find((c) => !c.wet)!;
+      expect(mark.y).toBeGreaterThan(freezing.y);
+      expect(mark.x).toBeLessThan(freezing.x);
+      expect(mark.guideTo).toBeCloseTo(labelBox(label).x0 - 3, 6);
+      expect(a.crossings.filter((c) => c.wet)).toHaveLength(1);
+      // The rest of the plot says what it said without it.
+      const without = buildAnnotations(dry, soundingLayers(dry.t, heights), geom);
+      expect(a.labels.filter((l) => l.kind !== 'wetbulb').map((l) => l.lines)).toEqual(without.labels.map((l) => l.lines));
+      expect(without.crossings.some((c) => c.wet)).toBe(false);
+    });
+
+    it('keeps the two heights apart in saturated air, where the levels are the same', () => {
+      const saturated = profileOf([2, 1, 0.5, -1.5, -3, -4.5, -6], heights, 0);
+      const wbz = wetBulbZeroOf(saturated)!;
+      expect(wbz).toBeCloseTo(soundingLayers(saturated.t, heights)[0].top, 6);
+      expectTidy(saturated);
+    });
+
+    it('goes beside the traces where the 0 °C line is too near the edge for a guide line', () => {
+      const z = fixtures.heights;
+      const warm = profileOf(z.map((h) => 14 - h / 300), z, 3);
+      const wbz = wetBulbZeroOf(warm)!;
+      expect(wbz).toBeGreaterThan(3000);
+      const phone = SIZES[1];
+      const a = buildAnnotations(warm, soundingLayers(warm.t, z), phone, wbz);
+      const mark = a.crossings.find((c) => c.wet)!;
+      expect(mark.guideTo).toBeUndefined();
+      const label = a.labels.find((l) => l.kind === 'wetbulb')!;
+      // Left of the dewpoint trace, which is left of the mark.
+      expect(labelBox(label).x1).toBeLessThan(mark.x);
+      expectTidy(warm);
+    });
+
+    it('keeps the labels apart and inside the plot wherever the level is', () => {
+      const z = fixtures.heights;
+      const top = z[z.length - 1];
+      const shallow = z.map((h) => (h === 0 ? -0.5 : h <= 500 ? 2 : h <= 1000 ? -1 : h <= 1500 ? 1.5 : -3 - h / 500));
+      const profiles = [...fixtures.stats.map(({ t }) => profileOf(t)), profileOf(shallow), profileOf(shallow, z, 25)];
+      for (const profile of profiles) {
+        for (let wbz = 25; wbz < top; wbz += 75) expectTidy(profile, wbz);
+      }
+    });
+
+    it('marks the level but leaves its height to the legend where the plot is too full for one more label', () => {
+      // Four layers in the lowest 1.5 km, on the shortest plot.
+      const z = fixtures.heights;
+      const shallow = profileOf(z.map((h) => (h === 0 ? -0.5 : h <= 500 ? 2 : h <= 1000 ? -1 : h <= 1500 ? 1.5 : -3 - h / 500)), z, 25);
+      const layers = soundingLayers(shallow.t, z);
+      const a = buildAnnotations(shallow, layers, SIZES[2], 1000);
+      expect(a.labels.some((l) => l.kind === 'wetbulb')).toBe(false);
+      expect(a.crossings.filter((c) => c.wet)).toEqual([{ x: expect.any(Number), y: expect.any(Number), wet: true }]);
+      expect(a.labels).toEqual(buildAnnotations(shallow, layers, SIZES[2]).labels);
+      // The same sounding has room for it in the taller plots.
+      for (const geom of SIZES.slice(0, 2)) {
+        expect(buildAnnotations(shallow, layers, geom, 1000).labels.some((l) => l.kind === 'wetbulb')).toBe(true);
+      }
+    });
   });
 });
