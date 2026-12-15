@@ -43,7 +43,7 @@ export function useKeyboardShortcuts() {
       }
       const speed = (delta: number) => {
         const k = FRAME_SPEEDS.indexOf(s.frameMs);
-        const next = Math.max(0, Math.min(FRAME_SPEEDS.length - 1, (k < 0 ? 2 : k) + delta));
+        const next = Math.max(0, Math.min(FRAME_SPEEDS.length - 1, (k < 0 ? 0 : k) + delta));
         s.setFrameMs(FRAME_SPEEDS[next]);
       };
       const step = (delta: number) => {

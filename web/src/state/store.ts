@@ -117,7 +117,12 @@ export interface AppState {
   set(patch: Partial<AppState>): void;
 }
 
-export const FRAME_SPEEDS = [1500, 1000, 700, 450, 300, 180];
+/** Animation speeds offered, as multiples of the base rate; the speed button steps through them in a loop. */
+export const SPEED_MULTIPLES = [1, 2, 4, 8];
+/** Base animation rate (1x), in frames per second. */
+export const BASE_FPS = 1.4;
+/** Milliseconds per frame for each entry of SPEED_MULTIPLES. */
+export const FRAME_SPEEDS = SPEED_MULTIPLES.map((m) => 1000 / (BASE_FPS * m));
 
 /** Highest forecast hour selectable for a run. */
 export function maxFhour(init: InitIso | null): number {
@@ -148,7 +153,7 @@ export const useApp = create<AppState>((set, get) => ({
   init: null,
   fhour: 1,
   playing: false,
-  frameMs: 700,
+  frameMs: FRAME_SPEEDS[0],
   point: null,
   mapView: null,
   replay: null,

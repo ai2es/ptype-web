@@ -1,4 +1,5 @@
-import { useApp } from '../state/store';
+import { FRAME_SPEEDS, useApp } from '../state/store';
+import { AVAILABILITY } from '../time/availability';
 import { SHORTCUTS } from '../time/useKeyboardShortcuts';
 
 export function HelpDialog() {
@@ -28,6 +29,19 @@ export function HelpDialog() {
         <p>
           <b>Copy link</b> in the header copies an address that reopens this view: the run and forecast hour, the
           layers and overlays shown, the map position and the sounding point. Edits to the sounding are not included.
+        </p>
+        <h2>The time bar</h2>
+        <p>The dot after the valid time says what data the hour on screen has (hover over it for the same text):</p>
+        <ul className="avail-key">
+          {(['both', 'hrrr', 'none'] as const).map((k) => (
+            <li key={k}>
+              <span className={`avail avail-${AVAILABILITY[k].colour}`} aria-hidden="true" /> {AVAILABILITY[k].text}
+            </li>
+          ))}
+        </ul>
+        <p>
+          It pulses while layers are loading. The speed button after the step buttons cycles the animation through
+          1x, 2x, 4x and 8x, where 1x is {(1000 / FRAME_SPEEDS[0]).toFixed(1)} frames per second.
         </p>
         <h2>Model run and model trend</h2>
         <p>
