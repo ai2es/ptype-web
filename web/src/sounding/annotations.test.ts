@@ -4,6 +4,7 @@ import { buildAnnotations, labelBox, legendOf, type Box } from './annotations';
 import type { Profile } from './profile';
 import { geometry, M } from './skewtGeometry';
 import { soundingLayers, zeroLevels } from './stats';
+import { wetBulbProfile, wetBulbZeroHeight } from './wetBulb';
 
 /** A profile at the fixture heights with a 2 degC dewpoint depression and a standard pressure fall-off. */
 function profileOf(t: number[], heights: number[] = fixtures.heights, spreadC = 2, surfaceHpa = 1000): Profile {
@@ -24,26 +25,37 @@ function profileOf(t: number[], heights: number[] = fixtures.heights, spreadC = 
 const SIZES = [
   geometry(336 + M.left + M.right, 350 + M.top + M.bottom),
   geometry(253 + M.left + M.right, 364 + M.top + M.bottom),
-  geometry(401, 200),
+  geometry(421, 200),
 ];
 const [DESKTOP, , SHORT] = SIZES;
 
-/** The annotations as the skew-T asks for them: with the 0 °C levels of the profile, and clear of the legend. */
-function annotate(profile: Profile, geom = DESKTOP) {
+/** The profile's own wet-bulb 0 °C level, and the wet-bulb temperature at its surface. */
+function wetBulbOf(profile: Profile) {
+  const tw = wetBulbProfile(profile);
+  return { zero: wetBulbZeroHeight(tw, profile.heights), surface: tw[0] };
+}
+
+/**
+ * The annotations as the skew-T asks for them: with the 0 °C levels of the profile, and clear of the legend.
+ * `wetBulb`: with the wet-bulb trace drawn, which adds a row to the legend and the height of its 0 °C level.
+ */
+function annotate(profile: Profile, geom = DESKTOP, wetBulb = false) {
   const layers = soundingLayers(profile.t, profile.heights);
-  const legend = legendOf(profile, layers);
-  return { ...buildAnnotations(profile, layers, geom, { zeroLevels: zeroLevels(profile.t, profile.heights), avoid: [legend.box] }), legend };
+  const key = wetBulb ? wetBulbOf(profile) : null;
+  const legend = legendOf(profile, layers, key);
+  const options = { zeroLevels: zeroLevels(profile.t, profile.heights), avoid: [legend.box], wetBulbZero: key?.zero };
+  return { ...buildAnnotations(profile, layers, geom, options), legend };
 }
 const text = (profile: Profile, geom = DESKTOP) => annotate(profile, geom).labels.map((l) => `${l.kind}:${l.lines.join('|')}`);
 
 const apart = (a: Box, b: Box) => a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0;
 
-/** Every label inside the plot, clear of the legend and of every other label, at every size. */
+/** Every label inside the plot, clear of the legend and of every other label, at every size, with the wet-bulb trace off and on. */
 function expectTidy(profile: Profile, what = '') {
-  for (const geom of SIZES) {
-    const { labels, legend } = annotate(profile, geom);
+  for (const [geom, wetBulb] of SIZES.flatMap((g) => [[g, false], [g, true]] as const)) {
+    const { labels, legend } = annotate(profile, geom, wetBulb);
     const boxes = labels.map(labelBox);
-    const where = `${what} ${geom.w}x${geom.h}`;
+    const where = `${what} ${geom.w}x${geom.h}${wetBulb ? ' with wet-bulb' : ''}`;
     boxes.forEach((b, i) => {
       const name = `${labels[i].lines.join(' ')} ${where}`;
       expect(b.x0, name).toBeGreaterThanOrEqual(0);
@@ -220,5 +232,100 @@ describe('buildAnnotations', () => {
       profile.td = t.map((v, k) => v - dry * (0.3 + 0.7 * Math.abs(Math.sin(k / 3 + n))));
       expectTidy(profile, `profile ${n}`);
     }
+  });
+});
+
+describe('buildAnnotations with the wet-bulb trace', () => {
+  const heights = [0, 250, 500, 750, 1000, 1250, 1500];
+  // Above freezing to 500 m, in air dry enough that the wet-bulb is 0 °C well below that.
+  const dry = profileOf([3, 1.5, 0, -1.5, -3, -4.5, -6], heights, 5);
+
+  it('writes the height of its 0 °C level at the edge, on a guide line from where the trace meets 0 °C', () => {
+    const wbz = wetBulbOf(dry).zero!;
+    expect(wbz).toBeGreaterThan(0);
+    expect(wbz).toBeLessThan(250);
+    const a = annotate(dry, DESKTOP, true);
+    const label = a.labels.find((l) => l.kind === 'wetbulb')!;
+    expect(label.lines).toEqual([`Wet-bulb ${wbz.toFixed(0)} m`]);
+    expect(label.tone).toBe('wet');
+    expect(label.anchor).toBe('end');
+    expect(label.x).toBeGreaterThan(DESKTOP.w - 5);
+    expect(label.leader).toBe(false);
+    expect(a.crossings.filter((c) => c.wet)).toHaveLength(1);
+    const mark = a.crossings.find((c) => c.wet)!;
+    // On the 0 °C line, below the 0 °C level of the temperature.
+    const freezing = a.crossings.find((c) => !c.wet)!;
+    expect(mark.y).toBeGreaterThan(freezing.y);
+    expect(mark.x).toBeLessThan(freezing.x);
+    expect(mark.y).toBeCloseTo(label.y, 6);
+    expect(mark.guideTo).toBeCloseTo(labelBox(label).x0 - 3, 6);
+    // The rest of the plot says what it said without the trace.
+    const without = annotate(dry);
+    expect(a.labels.filter((l) => l.kind !== 'wetbulb').map((l) => l.lines)).toEqual(without.labels.map((l) => l.lines));
+    expect(without.crossings.some((c) => c.wet)).toBe(false);
+    expect(without.legend.wetBulb).toBeNull();
+    // The legend has the trace's key, and leaves the height to the plot.
+    expect(a.legend.wetBulb).toEqual({ all: null, height: `0 °C at ${wbz.toFixed(0)} m` });
+    expect(a.legend.h).toBe(without.legend.h + 13);
+  });
+
+  it('keeps the two heights apart in saturated air, where the two levels are one', () => {
+    const saturated = profileOf([2, 1, 0.5, -1.5, -3, -4.5, -6], heights, 0);
+    expect(wetBulbOf(saturated).zero).toBeCloseTo(soundingLayers(saturated.t, heights)[0].top, 6);
+    const a = annotate(saturated, DESKTOP, true);
+    const [freezing, wet] = [a.labels.find((l) => l.kind === 'crossing')!, a.labels.find((l) => l.kind === 'wetbulb')!];
+    expect(Math.abs(wet.y - freezing.y)).toBeGreaterThanOrEqual(11.5);
+    // One of them is off the guide line they share, and is joined to it.
+    expect(freezing.leader || wet.leader).toBe(true);
+    expectTidy(saturated, 'saturated');
+  });
+
+  it('goes beside the traces where the 0 °C line is too near the edge for a guide line', () => {
+    const warm = profileOf(Z.map((h) => 14 - h / 300), Z, 3);
+    expect(wetBulbOf(warm).zero).toBeGreaterThan(3000);
+    const [, PHONE] = SIZES;
+    const a = annotate(warm, PHONE, true);
+    const mark = a.crossings.find((c) => c.wet)!;
+    expect(mark.guideTo).toBeUndefined();
+    // Left of the dewpoint trace, which is left of the mark.
+    expect(labelBox(a.labels.find((l) => l.kind === 'wetbulb')!).x1).toBeLessThan(mark.x);
+    expectTidy(warm, 'warm');
+  });
+
+  it('says in the legend when the trace has no 0 °C level, unless the legend already says so of the temperature', () => {
+    // A shallow layer above freezing that the dry air would cool below it: the case the trace is for.
+    const shallow = profileOf([1.5, -0.5, -3, -5, -7, -9, -11], heights, 6);
+    const a = annotate(shallow, DESKTOP, true);
+    expect(a.legend.wetBulb).toEqual({ all: 'all below 0 °C', height: null });
+    expect(a.labels.some((l) => l.kind === 'wetbulb')).toBe(false);
+    expect(a.crossings.some((c) => c.wet)).toBe(false);
+    const cold = annotate(profileOf(heights.map((z) => -3 - z / 250), heights), DESKTOP, true);
+    expect(cold.legend.rows).toEqual([{ name: 'All below 0 °C' }]);
+    expect(cold.legend.wetBulb).toEqual({ all: null, height: null });
+  });
+
+  it('gives way first where the labels will not all fit, leaving its mark and the height to the legend', () => {
+    // Four layers in dry air on the shortest plot, which already has to leave temperatures out.
+    const four = profileOf(steps([250, 1], [750, -2], [1500, 3], [2250, -2], [3000, 2.5]), Z, 25);
+    const layers = soundingLayers(four.t, Z);
+    const legend = legendOf(four, layers, { zero: 2900, surface: 0.5 });
+    const options = { zeroLevels: zeroLevels(four.t, Z), avoid: [legend.box] };
+    const a = buildAnnotations(four, layers, SHORT, { ...options, wetBulbZero: 2900 });
+    expect(a.labels.some((l) => l.kind === 'wetbulb')).toBe(false);
+    expect(a.crossings.filter((c) => c.wet)).toEqual([{ x: expect.any(Number), y: expect.any(Number), wet: true }]);
+    expect(legend.wetBulb!.height).toBe('0 °C at 2900 m');
+    // Nothing else is lost to it: the other labels are those of the plot without the trace's height.
+    expect(a.labels).toEqual(buildAnnotations(four, layers, SHORT, options).labels);
+    // The same sounding has room for it in the tall plot.
+    expect(buildAnnotations(four, layers, DESKTOP, { ...options, wetBulbZero: 2900 }).labels.some((l) => l.kind === 'wetbulb')).toBe(true);
+  });
+
+  it('keeps room in the legend for the height, whether or not it is written there', () => {
+    const layers = soundingLayers(dry.t, heights);
+    const plain = legendOf(dry, layers);
+    const withKey = legendOf(dry, layers, { zero: 4321, surface: 1 });
+    expect(withKey.keyRows).toBe(2);
+    expect(withKey.w).toBeGreaterThanOrEqual(plain.w);
+    expect(withKey.box.y1 - plain.box.y1).toBe(13);
   });
 });

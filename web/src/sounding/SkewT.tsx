@@ -4,10 +4,12 @@ import { buildAnnotations, degrees, labelBox, LEGEND, legendOf, layerValues, LIN
 import { editThermo, type EditOptions, type Profile } from './profile';
 import { geometry, M, P_BASE, P_TOP, type Geometry } from './skewtGeometry';
 import { soundingLayers, zeroLevels } from './stats';
+import { wetBulbProfile, wetBulbZeroHeight } from './wetBulb';
 
 const ISOBARS = [1000, 925, 850, 700, 600, 500];
 const T_COLOR = '#c62828';
 const TD_COLOR = '#2e7d32';
+const TW_COLOR = '#8e44ad';
 
 const line = (pts: [number, number][]) => pts.map(([x, y], k) => `${k ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
 
@@ -67,13 +69,15 @@ interface Props {
   original: Profile;
   modified: boolean;
   edit: EditOptions;
+  /** Draw the wet-bulb temperature and mark the highest level where it is 0 °C. */
+  showWetBulb: boolean;
   /** `delta`: how far the grabbed level has moved, deg C. */
   onEdit(profile: Profile, delta: number[]): void;
   onEditStart(meta: EditMeta): void;
   onEditEnd(): void;
 }
 
-export function SkewT({ profile, original, modified, edit, onEdit, onEditStart, onEditEnd }: Props) {
+export function SkewT({ profile, original, modified, edit, showWetBulb, onEdit, onEditStart, onEditEnd }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ W: 400, H: 430 });
   useLayoutEffect(() => {
@@ -92,11 +96,16 @@ export function SkewT({ profile, original, modified, edit, onEdit, onEditStart, 
   const { W, H, w, h, xOf, yOf, degPerPx } = geom;
   const layers = useMemo(() => soundingLayers(profile.t, profile.heights), [profile]);
   // The legend: the key to the traces, and under it what has no one place on the plot.
-  const legend = useMemo(() => legendOf(profile, layers), [profile, layers]);
+  // The wet-bulb temperature is worked out from the profile on screen, so it follows a drag as it happens.
+  const tw = useMemo(() => (showWetBulb ? wetBulbProfile(profile) : null), [profile, showWetBulb]);
+  const wetBulbZero = useMemo(() => (tw ? wetBulbZeroHeight(tw, profile.heights) : null), [tw, profile]);
+  const legend = useMemo(() => legendOf(profile, layers, tw && { zero: wetBulbZero, surface: tw[0] }), [profile, layers, tw, wetBulbZero]);
   const notes = useMemo(
-    () => buildAnnotations(profile, layers, geom, { zeroLevels: zeroLevels(profile.t, profile.heights), avoid: [legend.box] }),
-    [profile, layers, geom, legend],
+    () => buildAnnotations(profile, layers, geom, { zeroLevels: zeroLevels(profile.t, profile.heights), avoid: [legend.box], wetBulbZero }),
+    [profile, layers, geom, legend, wetBulbZero],
   );
+  /** Beside the wet-bulb's key: that it has no 0 °C level, or that level's height when the plot had no room for it. */
+  const wetBulbNote = legend.wetBulb && (legend.wetBulb.all ?? (notes.labels.some((l) => l.kind === 'wetbulb') ? null : legend.wetBulb.height));
   const legendY = (k: number) => 2.5 + (k + 0.5) * LEGEND.row;
   const said = (name: string) => legend.rows.filter((r) => r.name.startsWith(name));
   const drag = useRef<{ start: Profile; which: 't' | 'td'; idx: number; x0: number } | null>(null);
@@ -128,6 +137,10 @@ export function SkewT({ profile, original, modified, edit, onEdit, onEditStart, 
   };
 
   const trace = (t: number[], p: number[]) => line(t.map((v, k) => [xOf(v, p[k]), yOf(p[k])]));
+  /** The wet-bulb's 0 °C level in words, for the list a screen reader is given. */
+  const wetBulbText = !tw ? null : wetBulbZero !== null
+    ? `Highest wet-bulb 0 °C level ${metres(wetBulbZero)} above ground`
+    : `Wet-bulb temperature ${tw[0] > 0 ? 'above' : 'below'} 0 °C at every level`;
   const isotherms = [];
   for (let t = -100; t <= 40; t += 5) isotherms.push(t);
   const adiabats = [];
@@ -137,7 +150,7 @@ export function SkewT({ profile, original, modified, edit, onEdit, onEditStart, 
 
   return (
     <div ref={wrapRef} className="skewt-wrap">
-    <svg className="skewt" width={W} height={H} role="img" aria-label="Skew-T log-p diagram of temperature and dewpoint with wind barbs">
+    <svg className="skewt" width={W} height={H} role="img" aria-label={`Skew-T log-p diagram of temperature${tw ? ', dewpoint and wet-bulb temperature' : ' and dewpoint'} with wind barbs`}>
       <defs>
         <clipPath id="skewt-clip">
           <rect x={0} y={0} width={w} height={h} />
@@ -175,12 +188,14 @@ export function SkewT({ profile, original, modified, edit, onEdit, onEditStart, 
               <path className="trace original" d={trace(original.t, original.p)} stroke={T_COLOR} />
             </>
           )}
+          {/* Under the other two, which it lies between, and with no handles: it is worked out, not edited. */}
+          {tw && <path className="trace wet-bulb" d={trace(tw, profile.p)} stroke={TW_COLOR} />}
           <path className="trace" d={trace(profile.td, profile.p)} stroke={TD_COLOR} />
           <path className="trace" d={trace(profile.t, profile.p)} stroke={T_COLOR} />
           {notes.crossings.map((c, k) => (
             <g key={k}>
-              {c.guideTo !== undefined && <line className="annot-guide" x1={c.x} x2={c.guideTo} y1={c.y} y2={c.y} />}
-              <circle className="annot-dot" cx={c.x} cy={c.y} r={3} />
+              {c.guideTo !== undefined && <line className={c.wet ? 'annot-guide wet' : 'annot-guide'} x1={c.x} x2={c.guideTo} y1={c.y} y2={c.y} />}
+              <circle className={c.wet ? 'annot-dot wet' : 'annot-dot'} cx={c.x} cy={c.y} r={3} />
             </g>
           ))}
           {(['td', 't'] as const).map((which) =>
@@ -224,8 +239,17 @@ export function SkewT({ profile, original, modified, edit, onEdit, onEditStart, 
               <text x={LEGEND.pad + LEGEND.swatch + 4} y={legendY(0)} dominantBaseline="central">Temperature</text>
               <line x1={legend.dewpointX} x2={legend.dewpointX + LEGEND.swatch} y1={legendY(0)} y2={legendY(0)} stroke={TD_COLOR} />
               <text x={legend.dewpointX + LEGEND.swatch + 4} y={legendY(0)} dominantBaseline="central">Dewpoint</text>
+              {legend.wetBulb && (
+                <>
+                  <line className="wet-bulb" x1={LEGEND.pad} x2={LEGEND.pad + LEGEND.swatch} y1={legendY(1)} y2={legendY(1)} stroke={TW_COLOR} />
+                  <text x={LEGEND.pad + LEGEND.swatch + 4} y={legendY(1)} dominantBaseline="central">
+                    Wet-bulb
+                    {wetBulbNote && <tspan className="wet" dx={4}>{wetBulbNote}</tspan>}
+                  </text>
+                </>
+              )}
               {legend.rows.map((r, k) => (
-                <text key={r.name} x={LEGEND.pad} y={legendY(k + 1)} dominantBaseline="central">
+                <text key={r.name} x={LEGEND.pad} y={legendY(k + legend.keyRows)} dominantBaseline="central">
                   {r.name}
                   {r.value && <tspan className={r.tone} dx={3}>{r.value}</tspan>}
                 </text>
@@ -278,6 +302,7 @@ export function SkewT({ profile, original, modified, edit, onEdit, onEditStart, 
         </li>
       ))}
       {said('Total').map((r) => <li key={r.name}>{r.name} {r.value}</li>)}
+      {wetBulbText && <li>{wetBulbText}</li>}
     </ul>
     </div>
   );

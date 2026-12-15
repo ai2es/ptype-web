@@ -90,6 +90,8 @@ export interface AppState {
   /** Gaussian width (in levels) over which a drag is spread. */
   editSigma: number;
   lockRh: boolean;
+  /** Draw the wet-bulb temperature on the skew-T. */
+  showWetBulb: boolean;
   helpOpen: boolean;
   aboutOpen: boolean;
 
@@ -161,6 +163,7 @@ export const useApp = create<AppState>((set, get) => ({
   sounding: { status: 'idle' },
   editSigma: 2,
   lockRh: false,
+  showWetBulb: true,
   helpOpen: false,
   aboutOpen: false,
 
