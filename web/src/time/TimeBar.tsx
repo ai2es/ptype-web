@@ -65,6 +65,13 @@ export function TimeBar() {
         ))}
       </div>
       <InitPicker />
+      <div className="valid">
+        <span className="fhour">F{String(fhour).padStart(2, '0')}</span>
+        <span className="valid-time">{!init ? '' : trend ? `Run ${formatInit(init)}` : `Valid ${formatUtc(validDate(init, fhour))}`}</span>
+        <span className={`chip ${entry?.forecastHours.includes(fhour) ? 'chip-ok' : 'chip-muted'}`}>
+          {loading ? 'Loading…' : entry?.forecastHours.includes(fhour) ? 'Precip type available' : 'HRRR fields only'}
+        </span>
+      </div>
       <div className="transport" role="group" aria-label={trend ? 'Model run controls' : 'Forecast hour controls'}>
         <button type="button" className="btn icon" title={trend ? 'Longest lead (Home)' : 'First hour (Home)'} aria-label={trend ? 'Longest lead' : 'First forecast hour'} onClick={pause(() => setFrame(0))}>⏮</button>
         <button type="button" className="btn icon" title={trend ? 'Older run (←)' : 'Previous hour (←)'} aria-label={`Previous ${what}`} onClick={pause(() => stepFhour(-1))}>◀</button>
@@ -103,13 +110,6 @@ export function TimeBar() {
             <span key={index} style={{ left: `${(index / last) * 100}%` }}>{text}</span>
           ))}
         </div>
-      </div>
-      <div className="valid">
-        <span className="fhour">F{String(fhour).padStart(2, '0')}</span>
-        <span className="valid-time">{!init ? '' : trend ? `Run ${formatInit(init)}` : `Valid ${formatUtc(validDate(init, fhour))}`}</span>
-        <span className={`chip ${entry?.forecastHours.includes(fhour) ? 'chip-ok' : 'chip-muted'}`}>
-          {loading ? 'Loading…' : entry?.forecastHours.includes(fhour) ? 'Precip type available' : 'HRRR fields only'}
-        </span>
       </div>
       <label className="preload" title={`Load the selected layers for every ${trend ? 'run of this loop' : 'forecast hour of this run'} in the background, so stepping and animation do not wait`}>
         <input type="checkbox" checked={preloadRun} onChange={(e) => useApp.getState().set({ preloadRun: e.target.checked })} />

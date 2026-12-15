@@ -318,8 +318,8 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12
   .layer-menu { width: 240px; }
 }
 
-/* Phones: the header and time bar took 399 of 812 px. Here the time bar is four short rows (mode and run;
-   step buttons, preload and speed; slider; valid time) and the header one line of title. */
+/* Phones: the header and time bar took 399 of 812 px. Here the time bar is four short rows (mode and run; valid time;
+   step buttons, preload and speed; slider) and the header one line of title. */
 @media (max-width: 600px) {
   .header { padding: 6px 10px; gap: 8px; }
   .header .logo-ncar { height: 30px; padding: 3px 6px; }
@@ -354,7 +354,7 @@ kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12
   .speed { order: 3; margin-left: auto; }
   .speed-label { display: none; }
   .slider-wrap { order: 4; flex-basis: 100%; min-width: 0; }
-  .valid { order: 5; flex-basis: 100%; gap: 8px; font-size: 12px; }
+  .valid { order: 0; flex-basis: 100%; gap: 8px; font-size: 12px; }
   .valid .fhour { font-size: 14px; min-width: 30px; }
   .valid-time { white-space: nowrap; }
   .valid .chip { width: auto; margin-left: auto; font-size: 10px; padding: 2px 6px; }
