@@ -75,6 +75,11 @@ the way up, and carries the height when the plot has no room for it. The trace i
 on screen, so it follows an edit, and it is display only: it is not an input to the network and not in the
 recorded statistics. The Wet-bulb box in the bar above the plot turns it off.
 
+The skew-T's pressure range follows the point (`pressureRange` in `src/sounding/skewtGeometry.ts`), so that
+every level from the ground to 5 km is inside it: 1050 to 450 hPa over low ground, higher over high ground,
+where it slides until the surface is at the foot of the plot, and lower under a strong high. It is taken from
+the sounding's pressures, which an edit does not change, so the plot holds still while a handle is dragged.
+
 With a point selected, the sounding panel charts the four class probabilities and the uncertainty at that
 point along the loop (`src/sounding/PointSeries.tsx`): against forecast hour for the run in run mode, and
 from every run of the loop in trend mode. Each value is the stored sounding put through the network, the same

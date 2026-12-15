@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fixtures from '../testdata/fixtures.json';
 import { buildAnnotations, labelBox, legendOf, type Box } from './annotations';
 import type { Profile } from './profile';
-import { geometry, M } from './skewtGeometry';
+import { DEFAULT_RANGE, geometry, M, pressureRange } from './skewtGeometry';
 import { soundingLayers, zeroLevels } from './stats';
 import { wetBulbProfile, wetBulbZeroHeight } from './wetBulb';
 
@@ -22,11 +22,13 @@ function profileOf(t: number[], heights: number[] = fixtures.heights, spreadC = 
  * Plot sizes: the desktop panel in a tall window, a phone, where the plot is 400 px tall under the map, and
  * the desktop panel in a short window, where the plot is at its least height of 200 px.
  */
-const SIZES = [
-  geometry(336 + M.left + M.right, 350 + M.top + M.bottom),
-  geometry(253 + M.left + M.right, 364 + M.top + M.bottom),
-  geometry(421, 200),
+const PLOTS: [number, number][] = [
+  [336 + M.left + M.right, 350 + M.top + M.bottom],
+  [253 + M.left + M.right, 364 + M.top + M.bottom],
+  [421, 200],
 ];
+/** In the usual pressure range, 1050 to 450 hPa. */
+const SIZES = PLOTS.map(([W, H]) => geometry(W, H));
 const [DESKTOP, , SHORT] = SIZES;
 
 /** The profile's own wet-bulb 0 °C level, and the wet-bulb temperature at its surface. */
@@ -52,7 +54,11 @@ const apart = (a: Box, b: Box) => a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 |
 
 /** Every label inside the plot, clear of the legend and of every other label, at every size, with the wet-bulb trace off and on. */
 function expectTidy(profile: Profile, what = '') {
-  for (const [geom, wetBulb] of SIZES.flatMap((g) => [[g, false], [g, true]] as const)) {
+  // Over high ground or under a strong high the skew-T draws the profile in a range of its own. The layout is
+  // held to the usual range there too, where part of such a profile is outside the plot.
+  const range = pressureRange(profile.p);
+  const drawn = range === DEFAULT_RANGE ? [] : PLOTS.map(([W, H]) => geometry(W, H, range));
+  for (const [geom, wetBulb] of [...SIZES, ...drawn].flatMap((g) => [[g, false], [g, true]] as const)) {
     const { labels, legend } = annotate(profile, geom, wetBulb);
     const boxes = labels.map(labelBox);
     const where = `${what} ${geom.w}x${geom.h}${wetBulb ? ' with wet-bulb' : ''}`;
@@ -182,6 +188,8 @@ describe('buildAnnotations', () => {
     // Its handle is out of sight, so no line is drawn out to it.
     expect(sfc.leader).toBe(false);
     expectTidy(profileOf(Z.map((h) => 39 - h / 150), Z, 1, 1045), 'hot');
+    // Under a strong high, where the plot reaches below 1050 hPa to hold the surface.
+    expectTidy(profileOf(Z.map((h) => -24 - h / 300), Z, 2, 1062), 'arctic high');
   });
 
   it('does not call air at exactly 0 °C a refreezing layer', () => {
