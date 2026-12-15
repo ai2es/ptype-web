@@ -212,6 +212,7 @@ h3 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacin
 .adiabat { fill: none; stroke: #e6ead8; stroke-width: 0.8; }
 .area-warm { fill: rgba(198, 40, 40, 0.16); }
 .area-cold { fill: rgba(26, 101, 143, 0.14); }
+.area-aloft { fill: rgba(26, 101, 143, 0.05); }
 .trace { fill: none; stroke-width: 2.2; stroke-linejoin: round; }
 .trace.original { stroke-width: 1.2; stroke-dasharray: 4 3; opacity: 0.75; }
 .handle { stroke: #fff; stroke-width: 1.2; cursor: ew-resize; }

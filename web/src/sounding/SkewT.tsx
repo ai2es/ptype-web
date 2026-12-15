@@ -1,13 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { EditMeta } from '../recording/gesture';
-import { buildAnnotations, degrees, labelBox, layerValues, LINE_H, metres, textWidth } from './annotations';
+import { buildAnnotations, degrees, labelBox, LEGEND, legendOf, layerValues, LINE_H, metres } from './annotations';
 import { editThermo, type EditOptions, type Profile } from './profile';
 import { geometry, M, P_BASE, P_TOP, type Geometry } from './skewtGeometry';
-import { soundingLayers } from './stats';
+import { soundingLayers, zeroLevels } from './stats';
 
 const ISOBARS = [1000, 925, 850, 700, 600, 500];
-/** Legend in the plot's upper-left corner: padding, height of a row and length of a colour swatch, px. */
-const LEGEND = { pad: 6, row: 13, swatch: 14 };
 const T_COLOR = '#c62828';
 const TD_COLOR = '#2e7d32';
 
@@ -47,14 +45,17 @@ function freezingAreas(p: Profile, { xOf, yOf }: Geometry) {
       pts.push({ t: 0, p: Math.exp(Math.log(p.p[k]) + f * (Math.log(p.p[k + 1]) - Math.log(p.p[k]))) });
     }
   }
-  const areas: { d: string; warm: boolean }[] = [];
+  // Cold air above the highest 0 °C level is where the precipitation forms, not a refreezing layer: it is
+  // shaded more faintly, so that each strongly shaded area is one of the labelled layers.
+  const highest = pts.reduce((last, q, k) => (q.t === 0 ? k : last), 0);
+  const areas: { d: string; kind: 'warm' | 'cold' | 'aloft' }[] = [];
   for (let k = 0; k < pts.length - 1; k++) {
     const a = pts[k];
     const b = pts[k + 1];
     const mean = (a.t + b.t) / 2;
     if (mean === 0) continue;
     areas.push({
-      warm: mean > 0,
+      kind: mean > 0 ? 'warm' : k >= highest ? 'aloft' : 'cold',
       d: `${line([[xOf(a.t, a.p), yOf(a.p)], [xOf(b.t, b.p), yOf(b.p)], [xOf(0, b.p), yOf(b.p)], [xOf(0, a.p), yOf(a.p)]])}Z`,
     });
   }
@@ -90,24 +91,14 @@ export function SkewT({ profile, original, modified, edit, onEdit, onEditStart, 
   const geom = useMemo(() => geometry(size.W, size.H), [size]);
   const { W, H, w, h, xOf, yOf, degPerPx } = geom;
   const layers = useMemo(() => soundingLayers(profile.t, profile.heights), [profile]);
-  const notes = useMemo(() => buildAnnotations(profile, layers, geom), [profile, layers, geom]);
-  const warmLayers = layers.filter((l) => l.warm);
-  const coldLayers = layers.filter((l) => !l.warm);
-  const total = (ls: typeof layers) => layerValues({ energy: ls.reduce((a, l) => a + l.energy, 0), depth: ls.reduce((a, l) => a + l.depth, 0) });
-  /** Said in the legend when there is nothing to label, so an empty plot reads as a result. */
-  const noLayers = layers.length ? null : profile.t.every((v) => v <= 0) ? 'All below 0 °C' : profile.t.every((v) => v >= 0) ? 'All above 0 °C' : null;
   // The legend: the key to the traces, and under it what has no one place on the plot.
-  const legendRows: { name: string; value?: string; tone?: 'warm' | 'cold' }[] = [];
-  if (warmLayers.length > 1) legendRows.push({ name: 'Total melting', value: total(warmLayers), tone: 'warm' });
-  if (coldLayers.length > 1) legendRows.push({ name: 'Total refreezing', value: total(coldLayers), tone: 'cold' });
-  if (noLayers) legendRows.push({ name: noLayers });
-  const tdKeyX = LEGEND.pad + LEGEND.swatch + 4 + textWidth('Temperature') + 10;
-  const legendW = 2 * LEGEND.pad + Math.max(
-    tdKeyX - LEGEND.pad + LEGEND.swatch + 4 + textWidth('Dewpoint'),
-    ...legendRows.map((r) => textWidth(r.name) + (r.value ? 3 + 1.04 * textWidth(r.value) : 0)),
+  const legend = useMemo(() => legendOf(profile, layers), [profile, layers]);
+  const notes = useMemo(
+    () => buildAnnotations(profile, layers, geom, { zeroLevels: zeroLevels(profile.t, profile.heights), avoid: [legend.box] }),
+    [profile, layers, geom, legend],
   );
-  const legendH = (1 + legendRows.length) * LEGEND.row + 5;
   const legendY = (k: number) => 2.5 + (k + 0.5) * LEGEND.row;
+  const said = (name: string) => legend.rows.filter((r) => r.name.startsWith(name));
   const drag = useRef<{ start: Profile; which: 't' | 'td'; idx: number; x0: number } | null>(null);
 
   const onDown = (which: 't' | 'td', idx: number) => (e: React.PointerEvent<SVGCircleElement>) => {
@@ -173,11 +164,11 @@ export function SkewT({ profile, original, modified, edit, onEdit, onEditStart, 
             <line key={p} className="isobar" x1={0} x2={w} y1={yOf(p)} y2={yOf(p)} />
           ))}
           {freezingAreas(profile, geom).map((a, k) => (
-            <path key={k} d={a.d} className={a.warm ? 'area-warm' : 'area-cold'} />
+            <path key={k} d={a.d} className={`area-${a.kind}`} />
           ))}
           {/* The legend's box is under the traces and its words are over them, so that in cold, dry air, where
               the traces run through this corner, neither hides the other. */}
-          <rect className="legend-box" x={5} y={5} width={legendW} height={legendH} rx={3} />
+          <rect className="legend-box" x={LEGEND.x} y={LEGEND.y} width={legend.w} height={legend.h} rx={3} />
           {modified && (
             <>
               <path className="trace original" d={trace(original.td, original.p)} stroke={TD_COLOR} />
@@ -228,12 +219,12 @@ export function SkewT({ profile, original, modified, edit, onEdit, onEditStart, 
                 <line key={k} className="annot-leader" x1={l.ax} y1={l.ay} x2={l.ax < b.x0 ? b.x0 - 2 : l.ax > b.x1 ? b.x1 + 2 : l.ax} y2={l.ay < b.y0 ? b.y0 : l.ay > b.y1 ? b.y1 : l.y} />
               ) : null;
             })}
-            <g className="skewt-legend" transform="translate(5,5)">
+            <g className="skewt-legend" transform={`translate(${LEGEND.x},${LEGEND.y})`}>
               <line x1={LEGEND.pad} x2={LEGEND.pad + LEGEND.swatch} y1={legendY(0)} y2={legendY(0)} stroke={T_COLOR} />
               <text x={LEGEND.pad + LEGEND.swatch + 4} y={legendY(0)} dominantBaseline="central">Temperature</text>
-              <line x1={tdKeyX} x2={tdKeyX + LEGEND.swatch} y1={legendY(0)} y2={legendY(0)} stroke={TD_COLOR} />
-              <text x={tdKeyX + LEGEND.swatch + 4} y={legendY(0)} dominantBaseline="central">Dewpoint</text>
-              {legendRows.map((r, k) => (
+              <line x1={legend.dewpointX} x2={legend.dewpointX + LEGEND.swatch} y1={legendY(0)} y2={legendY(0)} stroke={TD_COLOR} />
+              <text x={legend.dewpointX + LEGEND.swatch + 4} y={legendY(0)} dominantBaseline="central">Dewpoint</text>
+              {legend.rows.map((r, k) => (
                 <text key={r.name} x={LEGEND.pad} y={legendY(k + 1)} dominantBaseline="central">
                   {r.name}
                   {r.value && <tspan className={r.tone} dx={3}>{r.value}</tspan>}
@@ -243,7 +234,7 @@ export function SkewT({ profile, original, modified, edit, onEdit, onEditStart, 
             {notes.labels.map((l, k) => (
               <text key={k} className={`annot-label ${l.tone}`} textAnchor={l.anchor} dominantBaseline="central">
                 {l.lines.map((s, n) => (
-                  <tspan key={n} className={l.kind === 'layer' && n === 0 ? 'annot-name' : undefined} x={l.x} y={l.y + (n - (l.lines.length - 1) / 2) * LINE_H}>{s}</tspan>
+                  <tspan key={n} className={l.kind === 'layer' && l.lines.length > 1 && n === 0 ? 'annot-name' : undefined} x={l.x} y={l.y + (n - (l.lines.length - 1) / 2) * LINE_H}>{s}</tspan>
                 ))}
               </text>
             ))}
@@ -279,15 +270,14 @@ export function SkewT({ profile, original, modified, edit, onEdit, onEditStart, 
     {/* The drawing is one image to a screen reader, so the values on it are repeated as text. */}
     <ul className="visually-hidden">
       <li>Surface temperature {degrees(profile.t[0])}</li>
-      {noLayers && <li>{noLayers}</li>}
+      {said('All').map((r) => <li key={r.name}>{r.name}</li>)}
       {layers.map((l, k) => (
         <li key={k}>
           {l.warm ? 'Melting' : 'Refreezing'} layer from {metres(l.base)} to {metres(l.top)} above ground: {layerValues(l)} deep,{' '}
           {l.warm ? 'warmest' : 'coldest'} {degrees(l.extreme)}
         </li>
       ))}
-      {warmLayers.length > 1 && <li>Total melting {total(warmLayers)}</li>}
-      {coldLayers.length > 1 && <li>Total refreezing {total(coldLayers)}</li>}
+      {said('Total').map((r) => <li key={r.name}>{r.name} {r.value}</li>)}
     </ul>
     </div>
   );

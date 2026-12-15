@@ -45,6 +45,14 @@ export interface Label {
   leader: boolean;
 }
 
+/** A rectangle of the plot, px. */
+export interface Box {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
 export interface Annotations {
   labels: Label[];
   /** Where the temperature trace meets 0 °C. */
@@ -80,28 +88,77 @@ function levelAt(p: Profile, z: number) {
   };
 }
 
-export const labelWidth = (l: Pick<Label, 'lines'>) => Math.max(...l.lines.map(textWidth));
+/** Layer names are drawn in a heavier weight, which runs a little wider. */
+const BOLD = 1.04;
+export const labelWidth = (l: Pick<Label, 'lines' | 'kind'>) =>
+  Math.max(...l.lines.map((s, n) => textWidth(s) * (l.kind === 'layer' && l.lines.length > 1 && n === 0 ? BOLD : 1)));
 const labelHeight = (l: Pick<Label, 'lines'>) => l.lines.length * LINE_H;
 
 /** The rectangle a label covers. */
-export function labelBox(l: Label) {
+export function labelBox(l: Label): Box {
   const wd = labelWidth(l);
   const ht = labelHeight(l);
   const x0 = l.anchor === 'start' ? l.x : l.x - wd;
   return { x0, x1: x0 + wd, y0: l.y - ht / 2, y1: l.y + ht / 2 };
 }
 
+/** Legend in the plot's upper-left corner: where it is, its padding, the height of a row and the length of a colour swatch, px. */
+export const LEGEND = { x: 5, y: 5, pad: 6, row: 13, swatch: 14 };
+
+/**
+ * What the legend holds and how big that makes it: the key to the two traces, and under it what has no one
+ * place on the plot. The labels keep clear of its box.
+ */
+export function legendOf(profile: Pick<Profile, 't'>, layers: Layer[]) {
+  const rows: { name: string; value?: string; tone?: 'warm' | 'cold' }[] = [];
+  const total = (ls: Layer[]) => layerValues({ energy: ls.reduce((a, l) => a + l.energy, 0), depth: ls.reduce((a, l) => a + l.depth, 0) });
+  const warm = layers.filter((l) => l.warm);
+  const cold = layers.filter((l) => !l.warm);
+  if (warm.length > 1) rows.push({ name: 'Total melting', value: total(warm), tone: 'warm' });
+  if (cold.length > 1) rows.push({ name: 'Total refreezing', value: total(cold), tone: 'cold' });
+  // Said when there is nothing to label, so an empty plot reads as a result.
+  if (!layers.length && profile.t.every((v) => v <= 0)) rows.push({ name: 'All below 0 °C' });
+  else if (!layers.length && profile.t.every((v) => v >= 0)) rows.push({ name: 'All above 0 °C' });
+  /** Where the dewpoint swatch starts, after the temperature one and its name. */
+  const dewpointX = LEGEND.pad + LEGEND.swatch + 4 + textWidth('Temperature') + 10;
+  const w = 2 * LEGEND.pad + Math.max(
+    dewpointX - LEGEND.pad + LEGEND.swatch + 4 + textWidth('Dewpoint'),
+    ...rows.map((r) => textWidth(r.name) + (r.value ? 3 + BOLD * textWidth(r.value) : 0)),
+  );
+  const h = (1 + rows.length) * LEGEND.row + 5;
+  return { rows, dewpointX, w, h, box: { x0: LEGEND.x, y0: LEGEND.y, x1: LEGEND.x + w, y1: LEGEND.y + h } as Box };
+}
+
 interface Draft extends Label {
   /** Height of the label's point, metres, used to find the traces beside it. */
   z: number;
+  /** Where the label was meant to go: one that ends up elsewhere gets a line back to its point. */
+  home: number;
+  /** For a layer's name and its temperature: how tall the layer is on the plot, px. The thinnest give way first when the labels will not all fit. */
+  rank?: number;
 }
 
-export function buildAnnotations(profile: Profile, layers: Layer[], geom: Pick<Geometry, 'w' | 'h' | 'xOf' | 'yOf'>): Annotations {
+export interface AnnotationOptions {
+  /** Heights of the 0 °C levels to mark, metres. Left out, the top of every layer. */
+  zeroLevels?: number[];
+  /** Parts of the plot the labels must keep out of: the legend. */
+  avoid?: Box[];
+}
+
+export function buildAnnotations(
+  profile: Profile,
+  layers: Layer[],
+  geom: Pick<Geometry, 'w' | 'h' | 'xOf' | 'yOf'>,
+  { zeroLevels = layers.map((l) => l.top), avoid = [] }: AnnotationOptions = {},
+): Annotations {
   const { w, h, xOf, yOf } = geom;
   const drafts: Draft[] = [];
   const crossings: Annotations['crossings'] = [];
   const extremes: Annotations['extremes'] = [];
   const surface = profile.heights[0];
+  // Over high ground the top of the profile is above the top of the plot, and in a strong high the surface is
+  // below its foot. What is out of sight is not labelled, and no line is drawn out to it.
+  const inPlot = (x: number, y: number) => x >= 0 && x <= w && y >= 0 && y <= h;
 
   /** Left of the dewpoint trace (or the temperature trace if that is further left) at a height. */
   const leftOf = (z: number) => {
@@ -117,8 +174,11 @@ export function buildAnnotations(profile: Profile, layers: Layer[], geom: Pick<G
   for (const l of layers) {
     const tone: Tone = l.warm ? 'warm' : 'cold';
     const inside = profile.heights.filter((z) => z > l.base && z < l.top);
-    const pts = [l.base, ...inside, l.top].map((z) => levelAt(profile, z));
-    const zMid = (l.base + l.top) / 2;
+    const seen = [l.base, ...inside, l.top].map((z) => ({ z, ...levelAt(profile, z) })).filter((q) => yOf(q.p) >= 0 && yOf(q.p) <= h);
+    if (seen.length < 2) continue;
+    const yBase = yOf(seen[0].p);
+    const yTop = yOf(seen[seen.length - 1].p);
+    const zMid = (seen[0].z + seen[seen.length - 1].z) / 2;
     const mid = levelAt(profile, zMid);
     // Melting layers bulge to the right of the 0 °C line and are labelled there; refreezing layers are
     // labelled on the left, beyond the dewpoint trace, so that no label covers a handle.
@@ -126,8 +186,10 @@ export function buildAnnotations(profile: Profile, layers: Layer[], geom: Pick<G
       kind: 'layer', tone, z: zMid,
       ax: (xOf(mid.t, mid.p) + xOf(0, mid.p)) / 2,
       ay: yOf(mid.p),
-      x: l.warm ? Math.max(...pts.map((q) => xOf(q.t, q.p))) + OFFSET : Math.min(...pts.map((q) => xOf(Math.min(q.t, q.td), q.p))) - OFFSET,
+      x: l.warm ? Math.max(...seen.map((q) => xOf(q.t, q.p))) + OFFSET : Math.min(...seen.map((q) => xOf(Math.min(q.t, q.td), q.p))) - OFFSET,
       y: yOf(mid.p),
+      home: yOf(mid.p),
+      rank: yBase - yTop,
       anchor: l.warm ? 'start' : 'end',
       lines: [l.warm ? 'Melting' : 'Refreezing', layerValues(l)],
       leader: false,
@@ -135,15 +197,17 @@ export function buildAnnotations(profile: Profile, layers: Layer[], geom: Pick<G
     drafts.push(name);
 
     // The surface has its own label, which serves when the layer's extreme is the surface itself.
-    if (l.extremeHeight > surface && l.extreme !== 0) {
-      const q = levelAt(profile, l.extremeHeight);
-      const ax = xOf(l.extreme, q.p);
-      const ay = yOf(q.p);
+    const q = levelAt(profile, l.extremeHeight);
+    const ax = xOf(l.extreme, q.p);
+    const ay = yOf(q.p);
+    if (l.extremeHeight > surface && l.extreme !== 0 && inPlot(ax, ay)) {
       extremes.push({ x: ax, y: ay, warm: l.warm });
       drafts.push({
         kind: 'extreme', tone, z: l.extremeHeight, ax, ay,
         x: l.warm ? ax + OFFSET : leftOf(l.extremeHeight),
         y: ay,
+        home: ay,
+        rank: yBase - yTop,
         anchor: l.warm ? 'start' : 'end',
         lines: [degrees(l.extreme)],
         leader: false,
@@ -152,26 +216,29 @@ export function buildAnnotations(profile: Profile, layers: Layer[], geom: Pick<G
       // side has more of the layer.
       const reach = 1.5 * LINE_H + GAP;
       if (Math.abs(name.y - ay) < reach) {
-        const below = yOf(pts[0].p) - ay;
-        const above = ay - yOf(pts[pts.length - 1].p);
-        name.y = below >= above ? ay + reach : ay - reach;
+        name.y = yBase - ay >= ay - yTop ? ay + reach : ay - reach;
+        // Still beside its layer, it needs no line back to it. In a thin layer it is not, and gets one.
+        if (name.y >= yTop && name.y <= yBase) name.home = name.y;
       }
     }
+  }
 
-    // The height of a 0 °C level is read off at the right-hand edge, beside the height scale, at the end of a
-    // guide line from the crossing. That keeps it out of the way of the labels around the trace.
-    const top = levelAt(profile, l.top);
-    const cx = xOf(0, top.p);
-    const cy = yOf(top.p);
-    const text = metres(l.top);
+  // The height of a 0 °C level is read off at the right-hand edge, beside the height scale, at the end of a
+  // guide line from the crossing. That keeps it out of the way of the labels around the trace.
+  for (const z of zeroLevels) {
+    const at = levelAt(profile, z);
+    const cx = xOf(0, at.p);
+    const cy = yOf(at.p);
+    if (!inPlot(cx, cy)) continue;
+    const text = metres(z);
     const start = w - EDGE - textWidth(text) - 3;
     if (start > cx + 12) {
       crossings.push({ x: cx, y: cy, guideTo: start });
-      drafts.push({ kind: 'crossing', tone: 'plain', z: l.top, ax: start, ay: cy, x: w - EDGE, y: cy, anchor: 'end', lines: [text], leader: false });
+      drafts.push({ kind: 'crossing', tone: 'plain', z, ax: start, ay: cy, x: w - EDGE, y: cy, home: cy, anchor: 'end', lines: [text], leader: false });
     } else {
       // Near the top of the plot the 0 °C line has reached the edge, and the height goes to its left.
       crossings.push({ x: cx, y: cy });
-      drafts.push({ kind: 'crossing', tone: 'plain', z: l.top, ax: cx, ay: cy, x: cx - OFFSET, y: cy, anchor: 'end', lines: [text], leader: false });
+      drafts.push({ kind: 'crossing', tone: 'plain', z, ax: cx, ay: cy, x: cx - OFFSET, y: cy, home: cy, anchor: 'end', lines: [text], leader: false });
     }
   }
 
@@ -179,93 +246,161 @@ export function buildAnnotations(profile: Profile, layers: Layer[], geom: Pick<G
   const sy = yOf(profile.p[0]);
   drafts.push({
     kind: 'surface', tone: 'plain', z: surface, ax: sx, ay: sy,
-    x: sx + OFFSET, y: sy, anchor: 'start', lines: [`Sfc ${degrees(profile.t[0])}`], leader: false,
+    x: sx + OFFSET, y: sy, home: sy, anchor: 'start', lines: [`Sfc ${degrees(profile.t[0])}`], leader: false,
   });
 
-  // A label that would leave the plot goes to the other side of the traces, and failing that is held inside.
-  for (const d of drafts) {
-    if (d.kind === 'crossing') continue;
-    const wd = labelWidth(d);
-    if (d.anchor === 'start' && d.x + wd > w - EDGE) {
-      const x = leftOf(d.z);
-      if (x - wd >= EDGE) {
-        d.x = x;
-        d.anchor = 'end';
-      } else d.x = Math.max(EDGE, w - EDGE - wd);
-    } else if (d.anchor === 'end' && d.x - wd < EDGE) {
-      const x = rightOf(d.z);
-      if (x + wd <= w - EDGE) {
-        d.x = x;
-        d.anchor = 'start';
-      } else d.x = Math.min(w - EDGE, EDGE + wd);
-    }
-  }
-
-  // Where each label was meant to go: one that ends up elsewhere gets a line back to its point.
-  const home = drafts.map((d) => d.y);
-  // The heights at the edge stay on their guide lines; the labels around the trace make room for them.
-  const edge = drafts.filter((d) => d.kind === 'crossing');
-  const beside = drafts.filter((d) => d.kind !== 'crossing');
-  spread(edge, h, []);
-  spread(beside, h, edge);
-  // A label that was moved up or down is now beside other levels, and steps out to clear their handles too.
   const levels = profile.p.map((p, k) => ({ y: yOf(p), right: xOf(profile.t[k], p), left: xOf(Math.min(profile.t[k], profile.td[k]), p) }));
-  for (const d of beside) {
-    const b = labelBox(d);
-    const near = levels.filter((q) => q.y > b.y0 - 5 && q.y < b.y1 + 5);
+  /** Hold a label inside the plot from side to side. */
+  const holdIn = (d: Draft) => {
     const wd = labelWidth(d);
-    if (d.anchor === 'start') d.x = Math.min(Math.max(d.x, ...near.map((q) => q.right + OFFSET)), Math.max(d.x, w - EDGE - wd));
-    else d.x = Math.max(Math.min(d.x, ...near.map((q) => q.left - OFFSET)), Math.min(d.x, EDGE + wd));
-  }
-  spread(beside, h, edge);
+    d.x = d.anchor === 'start' ? Math.min(Math.max(d.x, EDGE), Math.max(EDGE, w - EDGE - wd)) : Math.max(Math.min(d.x, w - EDGE), Math.min(w - EDGE, EDGE + wd));
+  };
 
-  const labels = drafts.map(({ z: _z, ...d }, k) => {
+  /** Put a set of labels in their places, and say which of them still clash with something. */
+  const place = (set: Draft[]) => {
+    // A label that would leave the plot goes to the other side of the traces, and failing that is held inside.
+    for (const d of set) {
+      const wd = labelWidth(d);
+      if (d.kind !== 'crossing' && d.anchor === 'start' && d.x + wd > w - EDGE) {
+        const x = leftOf(d.z);
+        if (x - wd >= EDGE && x <= w - EDGE) {
+          d.x = x;
+          d.anchor = 'end';
+        }
+      } else if (d.kind !== 'crossing' && d.anchor === 'end' && d.x - wd < EDGE) {
+        const x = rightOf(d.z);
+        if (x + wd <= w - EDGE && x >= EDGE) {
+          d.x = x;
+          d.anchor = 'start';
+        }
+      }
+      holdIn(d);
+    }
+    // The heights at the edge stay on their guide lines; the labels around the trace make room for them.
+    const edge = set.filter((d) => d.kind === 'crossing');
+    const beside = set.filter((d) => d.kind !== 'crossing');
+    spread(edge, h, avoid);
+    const fixed = [...avoid, ...edge.map(labelBox)];
+    // A label that was moved up or down is now beside other levels, and steps out to clear their handles
+    // too; that can put it in the way of another, so the two steps take turns until they agree.
+    for (let turn = 0; turn < 4; turn++) {
+      spread(beside, h, fixed);
+      let moved = false;
+      for (const d of beside) {
+        const b = labelBox(d);
+        const near = levels.filter((q) => q.y > b.y0 - 5 && q.y < b.y1 + 5);
+        const before = d.x;
+        if (d.anchor === 'start') d.x = Math.max(d.x, ...near.map((q) => q.right + OFFSET));
+        else d.x = Math.min(d.x, ...near.map((q) => q.left - OFFSET));
+        holdIn(d);
+        if (Math.abs(d.x - before) > 0.5) moved = true;
+      }
+      if (!moved) break;
+      if (turn === 3) spread(beside, h, fixed);
+    }
+    return clashes(set, avoid, w, h);
+  };
+
+  // If the labels will not all fit, as with three or four layers in a short window, the temperatures of the
+  // thinnest layers give way one at a time: their rings stay, and the value is still on the handle. If that
+  // is not enough, which takes five layers, the thinnest layers keep their values and lose the word in front,
+  // which the colour still says. No layer, height or surface temperature is ever left out.
+  let kept = drafts;
+  let placed: Draft[];
+  for (;;) {
+    placed = kept.map((d) => ({ ...d }));
+    const bad = place(placed);
+    if (!bad.size) break;
+    const pairs = kept.map((d, k) => ({ d, at: placed[k] }));
+    const badBoxes = [...bad].map(labelBox);
+    const beside = (b: Box) => badBoxes.some((o) => abreast(b, o));
+    /** The thinnest layer's label of a kind, from those in a clash if any are, else beside one, else any. */
+    const thinnest = (spare: typeof pairs) => {
+      const pool = [spare.filter(({ at }) => bad.has(at)), spare.filter(({ at }) => beside(labelBox(at))), spare].find((c) => c.length);
+      return pool?.reduce((a, b) => (b.d.rank! < a.d.rank! ? b : a)).d;
+    };
+    const temperature = thinnest(pairs.filter(({ d }) => d.kind === 'extreme'));
+    const name = temperature ? undefined : thinnest(pairs.filter(({ d }) => d.kind === 'layer' && d.lines.length > 1));
+    if (temperature) kept = kept.filter((d) => d !== temperature);
+    else if (name) kept = kept.map((d) => (d === name ? { ...d, lines: [d.lines[1]] } : d));
+    else break;
+  }
+
+  const labels = placed.map(({ z: _z, home, rank: _rank, ...d }) => {
     const b = labelBox(d);
     const dx = d.ax < b.x0 ? b.x0 - d.ax : d.ax > b.x1 ? d.ax - b.x1 : 0;
-    return { ...d, leader: Math.abs(d.y - home[k]) > 5 || dx > 26 };
+    // A height at the edge sits on its guide line, so the least move shows.
+    const moved = Math.abs(d.y - home) > (d.kind === 'crossing' ? 0.5 : 5);
+    return { ...d, leader: inPlot(d.ax, d.ay) && (moved || dx > 26) };
   });
   return { labels, crossings, extremes };
 }
 
+const half = (l: Label) => labelHeight(l) / 2;
+/** Whether two boxes are beside each other closely enough that one must be above the other. */
+const abreast = (a: Box, b: Box) => a.x0 < b.x1 + 2 && b.x0 < a.x1 + 2;
+
 /**
- * Move labels up or down until none overlaps another or one of the `fixed` labels, keeping them inside the
- * plot.
+ * Move labels up or down until none overlaps another or one of the `fixed` boxes, keeping them inside the
+ * plot. When there is not room for that, some are left overlapping: `clashes` finds them.
  */
-function spread(labels: Label[], h: number, fixed: Label[]) {
+function spread(labels: Draft[], h: number, fixed: Box[]) {
   // In the order of what they describe, so a stack of displaced labels still reads from the top down.
   const order = [...labels].sort((a, b) => a.ay - b.ay || a.y - b.y);
-  const overlapX = (a: Label, b: Label) => {
-    const p = labelBox(a);
-    const q = labelBox(b);
-    return p.x0 < q.x1 + 2 && q.x0 < p.x1 + 2;
-  };
-  const half = (l: Label) => labelHeight(l) / 2;
   const reach = (a: Label, b: Label) => half(a) + half(b) + GAP;
-  const hits = (a: Label, b: Label) => overlapX(a, b) && Math.abs(a.y - b.y) < reach(a, b) - 1e-6;
-  // Downwards: each label clears the ones above it, and any fixed label it lands on.
+  const top = (l: Label) => EDGE + half(l);
+  const foot = (l: Label) => h - EDGE - half(l);
+  /** The fixed boxes a label would touch with its middle at y. */
+  const blocks = (l: Draft, y: number) => {
+    const b = labelBox({ ...l, y });
+    return fixed.filter((f) => abreast(b, f) && b.y0 < f.y1 + GAP - 1e-6 && b.y1 > f.y0 - GAP + 1e-6);
+  };
+  // Downwards: each label clears the ones above it, and any fixed box it lands on.
   for (let i = 0; i < order.length; i++) {
     const l = order[i];
-    l.y = Math.max(l.y, EDGE + half(l));
-    for (let j = 0; j < i; j++) {
-      if (overlapX(l, order[j])) l.y = Math.max(l.y, order[j].y + reach(l, order[j]));
-    }
-    for (const f of [...fixed].sort((a, b) => a.y - b.y)) {
-      if (!hits(l, f)) continue;
-      // Past the fixed label on the side nearer to what this label is about.
-      const up = f.y - reach(l, f);
-      const clear = order.slice(0, i).every((o) => !overlapX(l, o) || up - o.y >= reach(l, o));
-      l.y = l.ay < f.y && clear && up >= EDGE + half(l) ? up : f.y + reach(l, f);
+    const above = order.slice(0, i).filter((o) => abreast(labelBox(l), labelBox(o)));
+    l.y = Math.max(l.y, top(l));
+    for (let n = 0; n < 12; n++) {
+      const start = l.y;
+      for (const o of above) l.y = Math.max(l.y, o.y + reach(l, o));
+      for (const f of blocks(l, l.y)) {
+        // Past the box on the side nearer to what this label is about, if there is room there.
+        const up = f.y0 - GAP - half(l);
+        const free = up >= top(l) && above.every((o) => up >= o.y + reach(l, o)) && !blocks(l, up).length;
+        l.y = l.ay < (f.y0 + f.y1) / 2 && free ? up : f.y1 + GAP + half(l);
+      }
+      if (l.y === start) break;
     }
   }
-  // Upwards: whatever ran past the bottom comes back, pushing the ones above it.
+  // Upwards: whatever ran past the foot comes back, pushing the ones above it.
   for (let i = order.length - 1; i >= 0; i--) {
     const l = order[i];
-    l.y = Math.min(l.y, h - EDGE - half(l));
-    for (let j = i + 1; j < order.length; j++) {
-      if (overlapX(l, order[j])) l.y = Math.min(l.y, order[j].y - reach(l, order[j]));
-    }
-    for (const f of [...fixed].sort((a, b) => b.y - a.y)) {
-      if (hits(l, f)) l.y = f.y - reach(l, f);
+    const below = order.slice(i + 1).filter((o) => abreast(labelBox(l), labelBox(o)));
+    l.y = Math.min(l.y, foot(l));
+    for (let n = 0; n < 12; n++) {
+      const start = l.y;
+      for (const o of below) l.y = Math.min(l.y, o.y - reach(l, o));
+      for (const f of blocks(l, l.y)) l.y = Math.min(l.y, f.y0 - GAP - half(l));
+      if (l.y === start) break;
     }
   }
+  // Never off the top, whatever that costs: a label that is cut off cannot be read at all.
+  for (const l of order) l.y = Math.min(Math.max(l.y, top(l)), foot(l));
+}
+
+/** The labels that are outside the plot, on top of another label or on top of one of the `avoid` boxes. */
+function clashes(labels: Draft[], avoid: Box[], w: number, h: number): Set<Draft> {
+  const bad = new Set<Draft>();
+  const over = (a: Box, b: Box) => a.x0 < b.x1 - 0.5 && b.x0 < a.x1 - 0.5 && a.y0 < b.y1 - 0.5 && b.y0 < a.y1 - 0.5;
+  const boxes = labels.map(labelBox);
+  boxes.forEach((b, i) => {
+    if (b.x0 < -0.01 || b.x1 > w + 0.01 || b.y0 < -0.01 || b.y1 > h + 0.01 || avoid.some((a) => over(a, b))) bad.add(labels[i]);
+    for (let j = i + 1; j < boxes.length; j++) {
+      if (over(b, boxes[j])) {
+        bad.add(labels[i]);
+        bad.add(labels[j]);
+      }
+    }
+  });
+  return bad;
 }

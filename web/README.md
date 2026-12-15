@@ -61,7 +61,11 @@ shaded layer below the highest 0 °C level carries its energy and depth, its war
 ringed, each 0 °C level has its height at the right-hand edge, and the surface its temperature. The legend
 in the plot's corner adds the totals when there are two layers of a kind, and says so when the profile never
 reaches 0 °C. The values follow the trace while it is dragged, and
-`src/sounding/stats.ts` computes them, layer by layer and in total.
+`src/sounding/stats.ts` computes them, layer by layer and in total. The cold air above the highest 0 °C level
+is shaded more faintly, since it is not one of the layers. Labels keep clear of each other and of the legend;
+where a short plot cannot hold them all, the temperatures of the thinnest layers are left off first (their
+rings stay). Air at exactly 0 °C is in neither kind of layer, though the recorded refreezing depth still
+counts it, as the backend's did.
 
 With a point selected, the sounding panel charts the four class probabilities and the uncertainty at that
 point along the loop (`src/sounding/PointSeries.tsx`): against forecast hour for the run in run mode, and
